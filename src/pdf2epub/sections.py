@@ -32,11 +32,28 @@ TITLE_MIN_SCALE = 1.15  # part titles are set larger than body text
 _HEB_VALUES = {"א": 1, "ב": 2, "ג": 3, "ד": 4, "ה": 5, "ו": 6, "ז": 7, "ח": 8, "ט": 9, "י": 10, "כ": 20, "ל": 30, "מ": 40}
 _ROMAN = {"I": 1, "V": 5, "X": 10, "L": 50, "C": 100}
 
+# "פרק ראשון", "פרק שני" ... "פרק שנים-עשר": chapter numbers spelled out (פרק is masculine). 11-19 are two
+# words joined by a maqaf, which OCR reads as a letter (ד, ה, י) or drops, so they are matched without it.
+_HEB_ORDINALS = ["ראשון", "שני", "שלישי", "רביעי", "חמישי", "שישי", "שביעי", "שמיני", "תשיעי", "עשירי"]
+_HEB_TEENS = ["אחד", "שנים", "שלושה", "ארבעה", "חמישה", "שישה", "שבעה", "שמונה", "תשעה"]
+_HEB_WORD_VALUES: dict[str, int] = {w: n for n, w in enumerate(_HEB_ORDINALS, 1)}
+_HEB_WORD_VALUES |= {"ששי": 6, "עשרים": 20}
+_HEB_WORD_VALUES |= {
+    f"{w}{sep}עשר": n
+    for n, words in enumerate([[w] for w in _HEB_TEENS], 11)
+    for w in words + ({"שלושה": ["שלשה"], "שישה": ["ששה"]}.get(words[0], []))
+    for sep in ("", "ד", "ה", "י")
+}
+_HEB_WORD_NAMES = {n: w for n, w in enumerate(_HEB_ORDINALS, 1)} | {n: f"{w}-עשר" for n, w in enumerate(_HEB_TEENS, 11)} | {20: "עשרים"}
+
 
 def parse_numeral(text: str) -> tuple[int, str] | None:
     """(value, style) of a chapter numeral such as 'ב', 'יא', '7', 'IV', 'פרק ג', 'Chapter 3'."""
     t = re.sub(r"^(פרק|chapter|chapitre|kapitel|capítulo)\s+", "", text.strip(), flags=re.IGNORECASE)
     t = t.strip(" .:-\u2013\u2014'\"׳״")
+    word = re.sub(r"[\W_]", "", t)
+    if word in _HEB_WORD_VALUES:
+        return _HEB_WORD_VALUES[word], "hebrew-word"
     if t.isdigit() and len(t) <= 3:
         return int(t), "arabic"
     if t and all(ch in _HEB_VALUES for ch in t) and len(t) <= 3:
@@ -49,6 +66,8 @@ def parse_numeral(text: str) -> tuple[int, str] | None:
 
 
 def format_numeral(value: int, style: str) -> str:
+    if style == "hebrew-word":
+        return _HEB_WORD_NAMES.get(value) or format_numeral(value, "hebrew")
     if style == "hebrew":
         if value == 15:
             return "טו"
@@ -121,7 +140,7 @@ def promote_title_pages(blocks: list[Block]) -> None:
 
 
 _LABEL = re.compile(
-    r"^\s*(?P<word>פרק|chapter|chapitre|kapitel|cap[ií]tulo|capitolo|глава|hoofdstuk|rozdzia[lł])\s*(?P<num>\S{0,6})\s*$",
+    r"^\s*(?P<word>פרק|chapter|chapitre|kapitel|cap[ií]tulo|capitolo|глава|hoofdstuk|rozdzia[lł])\s*(?P<num>\S{0,6}|\S{2,6}[\s\-־]?עשר)\s*$",
     re.IGNORECASE,
 )
 
@@ -147,10 +166,35 @@ def find_labeled_chapters(blocks: list[Block]) -> None:
         return
     style = statistics.mode(p[1] for _n, p in parsed)
     word = statistics.mode(m.group("word") for _b, m, _p in found)
+    body = _body_size(blocks)
+    position = {id(b): i for i, b in enumerate(blocks)}
     for n, (b, _m, _p) in enumerate(found):
         b.kind, b.level, b.marker, b.first_on_page = Kind.HEADING, 1, "label", True
         b.text = f"{word} {format_numeral(n + 1 + offset, style)}"
+        _mark_subtitle(blocks, position[id(b)] + 1, body)
     log.info("Chapter labels: %d (%s %s ... %s)", len(found), word, format_numeral(1 + offset, style), format_numeral(len(found) + offset, style))
+
+
+SUBTITLE_MAX_CHARS = 50
+# Right under a chapter label, a short line without sentence punctuation needs to be only a little larger than the
+# text to be the chapter's name (OCR sizes are median word heights, and a name set at 110% measures 1.1).
+SUBTITLE_MIN_SCALE = 1.05
+_SENTENCE_END = tuple(".,;!?…\"'”’״׳-")
+
+
+def _mark_subtitle(blocks: list[Block], i: int, body: float) -> None:
+    """The chapter's name printed under its label ("פרק ראשון" / "קול הקונכית") is part of the chapter title:
+    a short line on the same page, set larger than the text (the layout model often calls it a paragraph)."""
+    if i >= len(blocks):
+        return
+    label, b = blocks[i - 1], blocks[i]
+    if b.page != label.page or b.kind not in (Kind.HEADING, Kind.PARAGRAPH) or b.marker:
+        return
+    text = b.text.strip()
+    if not text or len(text) > SUBTITLE_MAX_CHARS or text.endswith(_SENTENCE_END):
+        return
+    if b.kind is Kind.HEADING or (body and b.size and b.size >= SUBTITLE_MIN_SCALE * body):
+        b.kind, b.level = Kind.HEADING, 1
 
 
 def find_numbered_chapters(blocks: list[Block]) -> list[Block]:

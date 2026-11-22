@@ -12,6 +12,7 @@ is trusted, the chapters it lists replace the guessed ones (see structure.build_
 from __future__ import annotations
 
 import logging
+import os
 import re
 import statistics
 import unicodedata
@@ -88,6 +89,27 @@ def outline_entries(toc: list[list], first_page: int = 1, page_count: int | None
     return out
 
 
+_IMAGE_NAME = re.compile(r"\.(jpe?g|png|tiff?|bmp|gif|jp2|webp)\s*$", re.IGNORECASE)
+_ONLY_NUMBER = re.compile(r"[\W\d_]*")
+PAGE_INDEX_SHARE = 0.5  # bookmarks on at least this share of the pages are a page index, not chapters
+
+
+def is_page_index(entries: list[Declared], page_count: int) -> bool:
+    """Bookmarks that name pages rather than chapters: scanning tools bookmark every page with its image file
+    name ("book_title - 0204.31", "scan_017.jpg", "Page 5"). Such an outline would make every page a chapter."""
+    if len(entries) < 5:
+        return False
+    titles = [e.title for e in entries]
+    if sum(1 for t in titles if _IMAGE_NAME.search(t)) >= 0.5 * len(titles):
+        return True
+    if len(entries) < PAGE_INDEX_SHARE * page_count:
+        return False
+    # Titles that differ only in a number ("X - 0204.3", "X - 0204.4"): once the shared start is cut off,
+    # nothing but digits and punctuation is left. (Chapters bookmarked as "1", "2", "3" are few per page.)
+    prefix = os.path.commonprefix(titles)
+    return sum(1 for t in titles if _ONLY_NUMBER.fullmatch(t[len(prefix):])) >= 0.8 * len(titles)
+
+
 def _parse_entries(text: str) -> list[tuple[str, int]]:
     entries = []
     for m in _ENTRY.finditer(text):
@@ -154,6 +176,9 @@ def apply_declared(blocks: list[Block], declared: list[Declared], after_page: in
 
 def use_declared_chapters(blocks: list[Block], page_count: int, outline: list[Declared] | None) -> list[Block]:
     """Apply bookmarks if the PDF has them, else a printed contents page if one is found and trusted."""
+    if outline and is_page_index(outline, page_count):
+        log.info("Ignoring %d PDF bookmarks: they name pages, not chapters (e.g. %r)", len(outline), outline[0].title)
+        outline = None
     if outline and len(outline) >= 2:
         blocks, matched = apply_declared(blocks, outline)
         log.info("Chapters from PDF bookmarks: %d (%d matched a heading in the text)", len(outline), matched)

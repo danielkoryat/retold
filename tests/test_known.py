@@ -1,5 +1,5 @@
 from pdf2epub.cleanup import clean
-from pdf2epub.known import Declared, normalise, outline_entries, similar
+from pdf2epub.known import Declared, is_page_index, normalise, outline_entries, similar
 from pdf2epub.model import Block, Kind
 from pdf2epub.structure import build_chapters
 
@@ -59,3 +59,21 @@ def test_bio_with_years_is_not_a_contents_page():
     blocks += [p(page, first=True, top=0.08) for page in range(2, 12)]
     chapters = build_chapters(clean(blocks, 11))
     assert not any(b.marker == "known" for c in chapters for b in c.blocks)
+
+
+def test_page_index_bookmarks_are_ignored():
+    # A scanning tool bookmarked every page with its image file name: those are not chapters.
+    stem = "בעל_זבוב_ויליאם_גולדינג,_אסתר_כספי - 0204"
+    pages = 12
+    outline = [Declared(f"{stem}.{n + 1}", n) for n in range(1, pages + 1)]
+    assert is_page_index(outline, pages)
+    assert is_page_index([Declared(f"scan_{n:03}.jpg", n) for n in range(1, 8)], 300)
+    # Real chapter bookmarks, even plain numbers, are kept.
+    assert not is_page_index([Declared(str(n), 10 * n) for n in range(1, 13)], 130)
+    # A short document with a bookmark on every page, each with its own title, keeps them.
+    assert not is_page_index([Declared(f"Chapter {n}: {w}", n) for n, w in enumerate("abcdefgh", 1)], 8)
+    blocks = []
+    for n in range(1, pages + 1):
+        blocks += [p(n, top=0.08, first=True), p(n)]
+    chapters = build_chapters(clean(blocks, pages, outline))
+    assert not any(c.title and stem in c.title for c in chapters)

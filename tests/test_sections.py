@@ -126,3 +126,21 @@ def test_chapter_labels_renumbered_and_control_chapters():
     blocks.sort(key=lambda b: b.page if b.page != 30 else 6.5)
     chapters = build_chapters(clean(blocks, 30))
     assert [c.title for c in chapters if c.in_toc] == ["הקדמה"] + [f"פרק {x}" for x in "אבגדהוז"]
+
+
+def test_hebrew_ordinal_chapter_labels_with_subtitles():
+    assert parse_numeral("פרק ראשון") == (1, "hebrew-word")
+    assert parse_numeral("פרק שנים-עשר") == (12, "hebrew-word")
+    assert parse_numeral("פרק שניםדעשר") == (12, "hebrew-word")  # maqaf read as ד
+    assert format_numeral(11, "hebrew-word") == "אחד-עשר"
+    names = [("ראשון", "קול הקונכית"), ("שני", "מדורה בראש ההר"), ("שלישו", "בקתות על החוף"), ("רביעי", "פנים מצוירות")]
+    blocks = []
+    for n, (number, name) in enumerate(names):
+        page = 1 + 2 * n
+        # the chapter name is set larger than the text but the layout model called it a paragraph
+        blocks += _page(page, (f"פרק {number}", 0.08, 31, False), (name, 0.12, 40, False), (LONG, 0.23, 30, False))
+        blocks += _page(page + 1, (LONG, 0.05, 30, False))
+    chapters = build_chapters(clean(blocks, 8))
+    assert [c.title for c in chapters if c.in_toc] == [
+        "פרק ראשון: קול הקונכית", "פרק שני: מדורה בראש ההר", "פרק שלישי: בקתות על החוף", "פרק רביעי: פנים מצוירות",
+    ]

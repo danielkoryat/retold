@@ -19,6 +19,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
+from .lang import base_direction
 from .model import Block, Kind
 
 log = logging.getLogger(__name__)
@@ -315,6 +316,19 @@ _BULLET = re.compile(r"^\s*[•·▪◦‣●■□\-\u2013\u2014]\s+")
 _NUMBERED = re.compile(r"^\s*(\(?\d{1,3}[.)]|\(?[a-zא-ת][.)])\s+")
 
 
+HEADER_MIN_GAP = 0.06  # white space (fraction of page height) between a chapter title and the text below it
+
+
+def _set_apart(para, paras: list, height: float) -> bool:
+    """A "page header" with a wide band of white space between it and the text below is a chapter opening
+    ("פרק שלישי" / "סוכות בחוף" printed above a lowered first paragraph), not a running head: running heads sit
+    just above the text. Truly repeated running heads are removed later anyway (cleanup._drop_running_heads)."""
+    if not height or para.bbox[1] > 0.3 * height:
+        return False
+    below = [p.bbox[1] for p in paras if p.bbox[1] > para.bbox[3] and len(p.text) > 80]
+    return bool(below) and (min(below) - para.bbox[3]) / height >= HEADER_MIN_GAP
+
+
 def ocr_to_blocks(doc, paragraphs: dict[int, list]) -> list[Block]:
     """Blocks of scanned pages: Tesseract paragraphs labelled by the Docling layout item they overlap.
 
@@ -360,8 +374,13 @@ def ocr_to_blocks(doc, paragraphs: dict[int, list]) -> list[Block]:
                 folio = _folio(para.text, page, top, _fractions(doc, page, para.bbox))
                 if folio:
                     entries.append((page, (best_order, index), folio))
-                continue
+                    continue
+                if not (label == DocItemLabel.PAGE_HEADER and _set_apart(para, paras, height)):
+                    continue
+                label = DocItemLabel.TEXT  # a chapter title the layout model took for a running head
             kind = kinds.get(label, Kind.PARAGRAPH)
+            if kind is Kind.CODE and base_direction(para.text) == "rtl":
+                kind = Kind.PARAGRAPH  # the layout model takes some pages of OCR'd prose for code; Hebrew prose isn't
             if kind in (Kind.IMAGE, Kind.TABLE):
                 if share >= 0.5:
                     continue  # text that is part of a picture or table

@@ -198,6 +198,39 @@ def test_corrector_fixes_only_non_words():
     assert c.fix("ג'ירג'יטסו בע\"מ") == "ג'ירג'יטסו בע\"מ"  # words with quotes inside are left alone
 
 
+def test_corrector_repairs_maqaf_and_quote_marks():
+    freqs = {"בהיר": 2150, "השער": 6324, "בית": 68810, "הספר": 43461, "על": 1433417, "כרחו": 60, "ואחר": 2925,
+             "כך": 370516, "גזע": 2149, "עץ": 9655, "בדרך": 9000, "אגב": 14871, "חזרזיר": 300, "דרך": 100502, "כמו": 384782}
+    c = Corrector("he", freqs)
+    assert c.fix("הנער בהירדהשער") == "הנער בהיר-השער"
+    assert c.fix("בהיר*השער ביתדהספר") == "בהיר-השער בית-הספר"
+    assert c.fix('בקצה גזע"עץ') == "בקצה גזע-עץ"
+    assert c.fix("בדרךיאגב") == "בדרך-אגב"
+    assert c.fix("חזרזיר בדרך") == "חזרזיר בדרך"  # known words are never split
+    assert c.fix("""'"זהו אי.'" "הותקפנו!''""") == '"זהו אי." "הותקפנו!"'
+    assert c.fix('בע"מ') == 'בע"מ'  # an acronym keeps its gershayim
+    assert c.fix("""'יכמו שאמרתי.'! אותה!'!""") == '"כמו שאמרתי." אותה!"'
+
+
+def test_corrector_maqaf_read_as_letter_needs_whole_words():
+    freqs = {"נז": 500, "קרה": 90000, "כפות": 3000, "הם": 500000, "מרטיט": 80, "טים": 900, "מרט": 300, "על": 1433417,
+             "פני": 17399, "גוש": 300, "שים": 9000}
+    c = Corrector("he", freqs)
+    assert c.fix("נזדקרה") == "נזדקרה"  # נז is not a word joined by a maqaf
+    assert c.fix("כפותיהם") == "כפותיהם"  # the ending יהם, not a maqaf
+    assert c.fix("מרטיטים") == "מרטיטים"  # מרטיט + ים
+    assert c.fix("עליפני") == "על-פני"
+
+
+def test_corrector_final_letters_one_way():
+    freqs = {"רגליו": 9000, "רגלין": 0, "שמך": 90000, "ממתקים": 2569, "לטפס": 3000, "עדיו": 3, "עדין": 9000,
+             "התיר": 400, "התירס": 2000}
+    c = Corrector("he", freqs)
+    assert c.fix("רגלין שמף ממתקיס לטפם") == "רגליו שמך ממתקים לטפס"
+    assert c.fix("עדיו") == "עדיו"  # ו is never changed to ן
+    assert c.fix("התירם") == "התירם"  # התיר + ם (them)
+
+
 def test_corrector_disabled_for_languages_without_rules():
     assert Corrector("en", {"the": 5}).fix("tbe") == "tbe"
 
@@ -311,3 +344,17 @@ def test_small_heading_after_full_page_is_not_a_chapter():
         boxed(para(body, 3, size=20), 0.2, 0.9),
     ]
     assert [c.title for c in build_chapters(blocks) if c.in_toc] == ["Chapter One", "Chapter Two"]
+
+
+def test_page_header_set_apart_is_a_chapter_title():
+    from types import SimpleNamespace as P
+
+    from pdf2epub.extract import _set_apart
+
+    body = "ג'ק שח לעפר. שפוף היה ככלב-ציד ואפו מרוחק כדי טפחים בלבד מן הקרקע הטחובה. " * 2
+    label = P(bbox=(498, 117, 713, 154), text="פרק שלישי")
+    title = P(bbox=(473, 206, 736, 244), text="סוכות בחוף")
+    text = P(bbox=(84, 456, 1129, 1032), text=body)
+    assert _set_apart(label, [label, title, text], 2160) and _set_apart(title, [label, title, text], 2160)
+    head = P(bbox=(500, 60, 700, 90), text="בעל זבוב")  # a running head right above the text
+    assert not _set_apart(head, [head, P(bbox=(84, 120, 1129, 900), text=body)], 2160)
