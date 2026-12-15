@@ -22,8 +22,15 @@ for any language Tesseract can read.
   or English, with free open-source voices (BlueTTS, Chatterbox) or Microsoft's online voices. The public site
   makes them on its own server; the local app makes them on your computer, with its GPU for Chatterbox
   ([docs/audiobooks.md](docs/audiobooks.md)).
+* **Translate books into Hebrew, fix OCR errors and modernize old Hebrew with AI** (local app): free cloud providers (Cohere,
+  Google AI Studio, NVIDIA, Mistral, OpenRouter) or a local model, used in order so one provider's limit never stops a
+  book; every paragraph is checked, and a stopped job continues where it was ([docs/ai-books.md](docs/ai-books.md)).
 * **Local web UI** with a library of everything you converted (kept in a local SQLite database). There is also
   a CLI.
+* **Book library on Google Drive, synced with a Kindle**: the local app's Library tab shows every EPUB in a Drive
+  folder with its cover and reading progress, and keeps it in step with KOReader on a jailbroken Kindle over SSH;
+  deleting a book in the app, in Drive or on the Kindle deletes it everywhere
+  ([docs/kindle-library.md](docs/kindle-library.md)).
 * Output validated with W3C **EPUBCheck**.
 
 Everything runs locally; nothing is uploaded anywhere.

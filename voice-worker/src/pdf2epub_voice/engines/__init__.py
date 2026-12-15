@@ -4,6 +4,7 @@
   chatterbox  Chatterbox Multilingual (open source): Hebrew and English, on an NVIDIA GPU. Its voices are copied
               from a short BlueTTS recording of the voice of the same name.
   edge        Microsoft Edge's online read-aloud voices (an unofficial service).
+  gemini      Gemini 3.8 Flash TTS (Google's Gemini API): expressive online narration; needs a Gemini API key.
 
 The voices each engine offers must match the catalog the site shows (pdf2epub/voices.py).
 """
@@ -20,6 +21,10 @@ import numpy as np
 log = logging.getLogger(__name__)
 
 VOICES = {
+    "deepdub": {"he": ["flavio", "dalia", "raquel"], "en": ["mario", "thomas"]},
+    "gemini": {lang: ["narrator-m", "narrator-m2", "narrator-f", "charon", "sadaltager", "iapetus", "algieba", "sulafat", "kore"]
+               for lang in ("he", "en")},
+    "f5": {"he": ["male-b"]},
     "blue": {"he": ["noa", "lily", "daniel", "adam"], "en": ["noa", "lily", "daniel", "adam"]},
     "chatterbox": {"he": ["default", "noa", "lily", "daniel", "adam"], "en": ["default", "noa", "lily", "daniel", "adam"]},
     "edge": {"he": ["he-IL-HilaNeural", "he-IL-AvriNeural"],
@@ -39,6 +44,19 @@ class Engine(Protocol):
 def installed() -> list[str]:
     """Engines whose software is installed (models are fetched when an engine is first used)."""
     names = []
+    from ..deepdub_credentials import api_key as deepdub_key
+
+    if deepdub_key():
+        names.append("deepdub")
+    from ..deepdub_credentials import credential
+    from .gemini import CREDENTIAL as GEMINI_CREDENTIAL
+
+    if credential(*GEMINI_CREDENTIAL):
+        names.append("gemini")
+    from .f5 import available as f5_available
+
+    if f5_available():
+        names.append("f5")
     if importlib.util.find_spec("blue_onnx"):
         names.append("blue")
     if importlib.util.find_spec("chatterbox") and _cuda():
@@ -78,6 +96,18 @@ class Engines:
                 from .chatterbox import ChatterboxEngine
 
                 self._loaded[name] = ChatterboxEngine(self.models, lambda: self.get("blue"))
+            elif name == "f5":
+                from .f5 import F5Engine
+
+                self._loaded[name] = F5Engine()
+            elif name == "gemini":
+                from .gemini import GeminiEngine
+
+                self._loaded[name] = GeminiEngine(self.models)
+            elif name == "deepdub":
+                from .deepdub import DeepdubEngine
+
+                self._loaded[name] = DeepdubEngine()
             else:
                 from .edge import EdgeEngine
 

@@ -8,6 +8,8 @@ wheels/
 
 # Virtual environments
 .venv
+voice-lab/.venv-f5/
+voice-lab/f5-data/
 out/
 samples/
 *.epub

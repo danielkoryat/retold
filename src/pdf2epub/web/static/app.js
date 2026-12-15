@@ -196,13 +196,12 @@ async function loadInfo() {
     $("#restart-app").classList.toggle("hidden", !info.can_restart);
     if (info.posthog) loadAnalytics(info.posthog);
     const chips = $("#chips");
+    $("#add-to-library-box").classList.toggle("hidden", !info.library);
     if (MODE === "server") { chips.replaceChildren(); return info; }
-    chips.replaceChildren(
-      el("span", { class: `chip ${info.tesseract ? "ok" : "warn"}`, title: "Needed for scanned PDFs" },
-        info.tesseract ? "OCR ready" : "Tesseract missing"),
-      el("span", { class: `chip ${info.epubcheck ? "ok" : ""}`, title: "Validates the EPUB" },
-        info.epubcheck ? "EPUBCheck ready" : "No EPUBCheck"),
-    );
+    chips.replaceChildren(info.tesseract && info.epubcheck
+      ? el("span", { class: "chip ok", title: "Tesseract reads scanned PDFs; EPUBCheck validates every book" }, el("span", { class: "dot" }), "OCR and EPUBCheck ready")
+      : el("span", { class: "chip warn" }, el("span", { class: "dot" }),
+        [!info.tesseract && "Tesseract missing", !info.epubcheck && "no EPUBCheck"].filter(Boolean).join(" · ")));
     return info;
   } catch { return { mode: "local" }; /* the page still works without it */ }
 }
@@ -243,6 +242,7 @@ form.addEventListener("submit", e => {
   data.set("file", chosen, chosen.name);
   data.set("cover", form.cover.checked ? "true" : "false");
   data.set("review", form.review.checked ? "true" : "false");
+  data.set("add_to_library", INFO.library && form.add_to_library.checked ? "true" : "false");
 
   const bar = $("#upload-progress");
   bar.classList.remove("hidden");
@@ -258,7 +258,7 @@ form.addEventListener("submit", e => {
       chosen = null;
       form.reset();
       drop.classList.remove("has-file");
-      $("#drop-title").textContent = "Drop a PDF here or click to choose";
+      $("#drop-title").textContent = "Drop a PDF or EPUB here";
       $("#drop-sub").textContent = "Born-digital or scanned · Hebrew, English and other languages";
       refreshJobs();
     } else {
@@ -290,9 +290,20 @@ function fmtLength(s) {
 function jobCard(job) {
   if (job.kind === "audio") return audioCard(job);
   const status = el("span", { class: `badge ${job.status}` }, STATUS[job.status] || job.status);
-  const sub = [job.kind === "epub" ? "EPUB enrichment" : "PDF conversion"];
+  const operation = job.options?.operation;
+  const sub = [operation === "translate" ? "Hebrew translation" : operation === "ocrfix" ? "OCR correction"
+    : operation === "modernize" ? "Modern Hebrew edition"
+    : job.kind === "epub" ? "EPUB enrichment" : "PDF conversion"];
   if (job.authors) sub.push(job.authors);
-  if (job.summary && job.kind === "epub") {
+  if (job.report?.ai) {
+    const a = job.report.ai;
+    const toCheck = a.flagged.length ? ` · ${a.flagged.length} to check` : "";
+    sub.push(operation === "translate" ? `${a.changed.toLocaleString()} paragraphs translated${toCheck}`
+      : operation === "modernize" ? `${a.changed.toLocaleString()} of ${a.paragraphs.toLocaleString()} paragraphs modernized${toCheck}`
+      : `${a.changed.toLocaleString()} of ${a.paragraphs.toLocaleString()} paragraphs corrected`);
+    const used = Object.entries(a.providers || {}).map(([name, n]) => `${name}: ${n} requests`);
+    if (used.length) sub.push(used.join(", "));
+  } else if (job.summary && job.kind === "epub") {
     const s = job.summary;
     sub.push(`EPUB ${s.version}`);
     if (!job.report) sub.push(`${s.suggestions.length} suggestions`);
@@ -303,7 +314,7 @@ function jobCard(job) {
   }
   if (job.report) {
     const r = job.report;
-    if (r.changes) sub.push(`${r.changes.length} improvements`);
+    if (r.changes?.length) sub.push(`${r.changes.length} improvements`);
     sub.push(`${(r.size / 1048576).toFixed(1)} MB`);
     if (r.validation) sub.push(r.validation.ok ? "EPUBCheck passed" : `EPUBCheck: ${r.validation.errors.length} errors`);
   }
@@ -313,6 +324,14 @@ function jobCard(job) {
     buttons.append(el("a", { class: "button", href: `/api/jobs/${job.id}/epub`, onclick: () => track("book_downloaded", { kind: job.kind }) },
       el("button", { class: "primary", type: "button" }, "Download EPUB")));
     if (ME?.audiobooks) buttons.append(el("button", { type: "button", onclick: () => openAudiobook(job) }, "Make audiobook"));
+    if (INFO.mode === "local") {
+      const hebrew = ["he", "iw"].includes((job.language || "").split("-")[0]);
+      buttons.append(el("button", { type: "button", onclick: () => openAiJob(job, hebrew ? "ocrfix" : "translate") },
+        hebrew ? "Fix OCR errors" : "Translate to Hebrew"));
+      if (hebrew) buttons.append(el("button", { type: "button", onclick: () => openAiJob(job, "modernize") }, "Modernize Hebrew"));
+    }
+    if (INFO.library && LIB?.books.some(b => b.job_id === job.id)) buttons.append(el("button", { type: "button", disabled: true }, "In library ✓"));
+    else if (INFO.library) buttons.append(el("button", { type: "button", onclick: e => addJobToLibrary(job, e.currentTarget) }, "Add to library"));
   }
   if (job.summary && !ACTIVE.has(job.status)) {
     const label = job.kind === "epub"
@@ -320,12 +339,17 @@ function jobCard(job) {
       : (job.status === "review" ? "Review & build" : "Edit chapters");
     buttons.append(el("button", { type: "button", onclick: () => openReview(job.id) }, label));
   }
+  if (operation && job.status === "failed") {
+    buttons.append(el("button", { type: "button", onclick: () => retryAiJob(job) }, "Try again"));
+  }
   if (!ACTIVE.has(job.status)) {
     buttons.append(el("button", { class: "ghost danger", type: "button", title: "Delete", onclick: () => removeJob(job) }, "Delete"));
   }
 
-  const card = el("div", { class: "card job" },
-    el("div", {},
+  const tone = job.status === "done" ? "ok" : job.status === "failed" ? "bad" : job.status === "review" ? "warn" : "active";
+  const card = el("div", { class: "card job with-icon" },
+    el("span", { class: `job-icon ${tone}` }, icon(tone === "ok" ? "check" : tone === "bad" ? "alert" : "doc")),
+    el("div", { class: "job-main" },
       el("div", { class: "name" }, el("bdi", {}, job.title || job.filename), status),
       el("div", { class: "sub muted" }, sub.join(" · ") || job.filename),
     ),
@@ -337,7 +361,7 @@ function jobCard(job) {
     const bar = el("div", { class: `progress ${job.total > 1 ? "" : "indeterminate"}` }, el("div", { style: job.total > 1 ? `width:${pct}%` : "" }));
     const label = job.status === "queued"
       ? (job.queue_position > 1 ? `Waiting · ${job.queue_position - 1} ahead in the queue` : job.queue_position === 1 ? "Next in the queue" : "Waiting for the previous job") :
-      `${job.stage_label || "Starting"}${job.total > 1 ? ` · ${job.done}/${job.total} pages` : ""}`;
+      `${job.stage_label || "Starting"}${job.total > 1 ? ` · ${job.done}/${job.total} ${operation ? "paragraphs" : "pages"}` : ""}`;
     card.append(el("div", { class: "bar" }, bar, el("span", { class: "muted" }, label)));
     if (job.log.length) card.append(el("div", { class: "log", dir: "auto" }, job.log.slice(-4).join("\n")));
   }
@@ -475,10 +499,18 @@ function audioCard(job) {
 const abDialog = $("#audiobook");
 const abAudio = $("#ab-audio");
 let abSource = null;
+let abChapters = null;
+let abChapterToken = 0;
 
 async function openAudiobook(job) {
   if (!(await loadVoices())) { alert("The voices could not be loaded."); return; }
   abSource = job;
+  abChapterToken++;
+  abChapters = null;
+  $("#ab-scope").value = "all";
+  $("#ab-chapter-picker").classList.add("hidden");
+  $("#ab-chapter-actions").classList.add("hidden");
+  $("#ab-chapter-list").replaceChildren();
   const lang = (job.language || "").split("-")[0];
   $("#ab-book").textContent = job.title || job.filename;
   $("#ab-error").classList.add("hidden");
@@ -497,6 +529,51 @@ async function openAudiobook(job) {
   abDialog.showModal();
 }
 
+async function loadAudiobookChapters() {
+  const token = ++abChapterToken;
+  const source = abSource.id;
+  let preview;
+  abChapters = null;
+  $("#ab-chapter-actions").classList.add("hidden");
+  $("#ab-chapter-list").replaceChildren();
+  $("#ab-submit").disabled = true;
+  $("#ab-chapter-status").textContent = "Preparing the chapter list…";
+  try {
+    preview = await api(`/api/jobs/${source}/audiobook/chapters`, { method: "POST" });
+    let job = preview;
+    while (["queued", "preparing", "building"].includes(job.status)) {
+      await new Promise(resolve => setTimeout(resolve, 1000));
+      job = await api(`/api/jobs/${preview.id}`);
+    }
+    if (job.status !== "review" || !job.summary?.chapter_list) throw new Error(job.error || "Could not prepare the chapter list.");
+    if (token !== abChapterToken || abSource?.id !== source || !abDialog.open) return;
+    abChapters = job.summary;
+    $("#ab-chapter-list").replaceChildren(...abChapters.chapter_list.map(ch =>
+      el("label", {}, el("input", { type: "checkbox", value: String(ch.index), checked: true }),
+        el("span", {}, `${ch.index + 1}. ${ch.title}`))));
+    $("#ab-chapter-actions").classList.remove("hidden");
+    $("#ab-chapter-status").textContent = `${abChapters.chapter_list.length} sections found. Choose the ones to read.`;
+  } catch (err) {
+    if (token === abChapterToken && abDialog.open) {
+      $("#ab-chapter-status").textContent = err.message;
+      $("#ab-chapter-actions").classList.remove("hidden");
+    }
+  } finally {
+    if (preview) await api(`/api/jobs/${preview.id}`, { method: "DELETE" }).catch(() => {});
+    if (token === abChapterToken && abDialog.open) $("#ab-submit").disabled = !engineOf($("#ab-engine").value);
+  }
+}
+
+$("#ab-scope").addEventListener("change", () => {
+  const selected = $("#ab-scope").value === "selected";
+  $("#ab-chapter-picker").classList.toggle("hidden", !selected);
+  if (selected && !abChapters) loadAudiobookChapters();
+});
+for (const [id, checked] of [["#ab-select-all", true], ["#ab-select-none", false]]) {
+  $(id).addEventListener("click", () => $("#ab-chapter-list").querySelectorAll("input").forEach(input => { input.checked = checked; }));
+}
+$("#ab-reload-chapters").addEventListener("click", loadAudiobookChapters);
+
 function fillVoices() {
   const lang = (abSource.language || "").split("-")[0];
   const engine = engineOf($("#ab-engine").value);
@@ -514,10 +591,12 @@ function describeAudiobook() {
   const engine = engineOf($("#ab-engine").value);
   const lang = (abSource.language || "").split("-")[0];
   const voice = engine?.voices.find(v => v.id === $("#ab-voice").value);
-  $("#ab-play").disabled = !voice?.samples[lang];
   const quality = engine?.qualities.find(q => q.id === $("#ab-quality").value) || engine?.qualities[0];
+  const sampleLang = engine?.id === "f5" && ["balanced", "fast"].includes(quality?.id) ? `${lang}-${quality.id}` : lang;
+  $("#ab-play").disabled = !voice?.samples[sampleLang];
   const hours = quality ? 10 / quality.factor : 0;
   let text = quality ? `A 10-hour book takes about ${hours < 1 ? `${Math.round(hours * 60)} minutes` : `${Math.round(hours * 10) / 10} hours`} to make.` : "";
+  if (engine?.id === "f5" && quality?.id !== "standard") text += " Fewer steps may change the sound; listen to the sample.";
   if (!VOICES.online) text += " The voice worker is offline right now; the audiobook will wait in the queue until it is back.";
   else if (engine && !VOICES.online_engines.includes(engine.id)) text += ` The voice worker can't make ${engine.label} voices.`;
   $("#ab-estimate").textContent = text;
@@ -529,7 +608,10 @@ $("#ab-quality").addEventListener("change", describeAudiobook);
 $("#ab-play").addEventListener("click", () => {
   const engine = engineOf($("#ab-engine").value);
   const voice = engine?.voices.find(v => v.id === $("#ab-voice").value);
-  const url = voice?.samples[(abSource.language || "").split("-")[0]];
+  const lang = (abSource.language || "").split("-")[0];
+  const q = $("#ab-quality").value;
+  const sampleLang = engine?.id === "f5" && ["balanced", "fast"].includes(q) ? `${lang}-${q}` : lang;
+  const url = voice?.samples[sampleLang];
   if (!url) return;
   if (!abAudio.paused && abAudio.getAttribute("src") === url) { abAudio.pause(); return; }
   abAudio.src = url;
@@ -539,10 +621,16 @@ $("#ab-play").addEventListener("click", () => {
 const closeAudiobook = () => { abAudio.pause(); abDialog.close(); };
 $("#ab-close").addEventListener("click", closeAudiobook);
 $("#ab-cancel").addEventListener("click", closeAudiobook);
-abDialog.addEventListener("close", () => abAudio.pause());
+abDialog.addEventListener("close", () => { abAudio.pause(); abChapterToken++; });
 $("#ab-form").addEventListener("submit", async e => {
   e.preventDefault();
   const body = { engine: $("#ab-engine").value, voice: $("#ab-voice").value, speed: Number($("#ab-speed").value), quality: $("#ab-quality").value };
+  if ($("#ab-scope").value === "selected") {
+    if (!abChapters) { $("#ab-error").textContent = "Load the chapter list first."; $("#ab-error").classList.remove("hidden"); return; }
+    body.chapters = [...$("#ab-chapter-list").querySelectorAll("input:checked")].map(input => Number(input.value));
+    body.chapter_source = abChapters.chapter_source;
+    if (!body.chapters.length) { $("#ab-error").textContent = "Choose at least one chapter."; $("#ab-error").classList.remove("hidden"); return; }
+  }
   $("#ab-submit").disabled = true;
   try {
     await api(`/api/jobs/${abSource.id}/audiobook`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
@@ -556,6 +644,156 @@ $("#ab-form").addEventListener("submit", async e => {
     $("#ab-submit").disabled = false;
   }
 });
+
+/* ---------------------------------------------------------------- AI translation and OCR correction */
+
+const aiDialog = $("#ai-dialog");
+const aipDialog = $("#ai-providers-dialog");
+let aiSource = null;
+let aiTask = "translate";
+let aiProviders = [];
+let aiOrder = [];
+
+async function loadAiProviders() {
+  aiProviders = (await api("/api/ai/providers")).providers;
+  return aiProviders;
+}
+
+const AI_TEXT = {
+  translate: ["Translate to Hebrew", "A new Hebrew edition of the book, with its chapters, formatting and contents. Every paragraph is checked (Hebrew, length, sentences, formatting) and doubtful ones are retried; finished paragraphs are kept, so a stopped job continues where it was. A novel needs a few hundred requests."],
+  modernize: ["Modernize Hebrew", "A new edition of this Hebrew book in clear, contemporary Hebrew: old-fashioned words, grammar and word order are rewritten the way a modern editor would, and scanning errors (scrambled or broken words) are repaired. Every idea, sentence, name, number and footnote mark is kept; a paragraph whose rewrite loses any of them keeps its original text and is listed to check. Several requests run at once, so a long novel takes a few hours."],
+  ocrfix: ["Fix OCR errors", "A corrected copy of this scanned Hebrew book: misread letters, broken and joined words, stray characters. Corrections that change more than a few letters of a paragraph are rejected and the original kept, so the author's text is never rewritten."],
+};
+
+async function openAiJob(job, task) {
+  aiSource = job;
+  aiTask = task;
+  $("#ai-title").textContent = AI_TEXT[task][0];
+  $("#ai-about").textContent = AI_TEXT[task][1];
+  $("#ai-book").textContent = job.title || job.filename;
+  $("#ai-title-box").classList.toggle("hidden", task !== "translate");
+  $("#ai-book-title").value = "";
+  $("#ai-error").classList.add("hidden");
+  try { await loadAiProviders(); } catch (err) { alert(err.message); return; }
+  const preferred = {
+    translate: ["cohere", "google", "nvidia", "mistral", "openrouter", "local"],
+    ocrfix: ["google", "nvidia", "cohere", "mistral", "openrouter", "local"],
+    modernize: ["nvidia", "openrouter", "mistral", "google", "cohere", "local"],
+  }[task];
+  aiOrder = preferred.filter(id => aiProviders.some(p => p.id === id && p.models[task]));
+  // Cohere's models rewrite too freely for a modern edition (they shorten), so it is not ticked by default there.
+  renderAiProviderList(new Set(aiProviders.filter(p => p.ready && p.id !== "local" && !(task === "modernize" && p.id === "cohere")).map(p => p.id)));
+  aiDialog.showModal();
+}
+
+function renderAiProviderList(checked) {
+  const box = $("#ai-provider-list");
+  const keep = checked || new Set([...box.querySelectorAll("input:checked")].map(i => i.value));
+  box.replaceChildren(...aiOrder.map((id, index) => {
+    const p = aiProviders.find(x => x.id === id);
+    const move = delta => {
+      const current = new Set([...box.querySelectorAll("input:checked")].map(i => i.value));
+      const j = index + delta;
+      if (j < 0 || j >= aiOrder.length) return;
+      [aiOrder[index], aiOrder[j]] = [aiOrder[j], aiOrder[index]];
+      renderAiProviderList(current);
+    };
+    return el("div", { class: "ai-provider" + (p.ready ? "" : " muted") },
+      el("label", {}, el("input", { type: "checkbox", value: id, checked: keep.has(id), disabled: !p.ready }),
+        ` ${p.label} `, el("span", { class: "muted small" }, p.models[aiTask] || "")),
+      el("span", { class: "small" }, p.ready ? "" : "needs an API key"),
+      el("span", {}, el("button", { type: "button", class: "ghost small", title: "Earlier", onclick: () => move(-1) }, "↑"),
+        el("button", { type: "button", class: "ghost small", title: "Later", onclick: () => move(1) }, "↓")));
+  }));
+}
+
+$("#ai-form").addEventListener("submit", async e => {
+  e.preventDefault();
+  const providers = aiOrder.filter(id => $("#ai-provider-list").querySelector(`input[value="${id}"]`)?.checked);
+  if (!providers.length) {
+    $("#ai-error").textContent = "Choose at least one provider (set up an API key first).";
+    $("#ai-error").classList.remove("hidden");
+    return;
+  }
+  $("#ai-submit").disabled = true;
+  try {
+    const body = { providers, notes: $("#ai-notes").value, title: aiTask === "translate" ? $("#ai-book-title").value : "" };
+    await api(`/api/jobs/${aiSource.id}/${aiTask}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    track(`book_${aiTask}_requested`, { providers: providers.join(",") });
+    aiDialog.close();
+    refreshJobs();
+  } catch (err) {
+    $("#ai-error").textContent = err.message;
+    $("#ai-error").classList.remove("hidden");
+  } finally {
+    $("#ai-submit").disabled = false;
+  }
+});
+$("#ai-close").addEventListener("click", () => aiDialog.close());
+$("#ai-cancel").addEventListener("click", () => aiDialog.close());
+$("#ai-setup").addEventListener("click", () => openAiProviders());
+
+async function retryAiJob(job) {
+  try {
+    await api(`/api/jobs/${job.id}/retry`, { method: "POST" });
+    refreshJobs();
+  } catch (err) { alert(err.message); }
+}
+
+async function openAiProviders() {
+  try { await loadAiProviders(); } catch (err) { alert(err.message); return; }
+  $("#aip-error").classList.add("hidden");
+  $("#aip-list").replaceChildren(...aiProviders.map(p => {
+    const result = el("span", { class: "small muted", "aria-live": "polite" });
+    const test = async () => {
+      result.textContent = "Testing…";
+      try {
+        await saveAiProviders(false);
+        const r = await api(`/api/ai/providers/${p.id}/test?task=translate`, { method: "POST" });
+        result.textContent = r.message;
+        result.className = `small ${r.ok ? "" : "error"}`;
+      } catch (err) { result.textContent = err.message; result.className = "small error"; }
+    };
+    return el("fieldset", { class: "ai-provider-setup", "data-id": p.id },
+      el("legend", {}, p.label),
+      el("p", { class: "small muted" }, p.about, " ",
+        el("a", { href: p.key_url, target: "_blank", rel: "noopener" }, p.needs_key ? "Get a key" : "Download")),
+      p.needs_key
+        ? el("label", {}, "API key ", el("input", { type: "password", name: "key", autocomplete: "off",
+            placeholder: p.has_key ? `saved (${p.key_hint || "hidden"}) - type to replace` : "paste the key" }))
+        : "",
+      el("div", { class: "grid" },
+        el("label", {}, "Model for translation ", el("input", { type: "text", name: "translate", value: p.models.translate || "", placeholder: p.default_models.translate || "" })),
+        el("label", {}, "Model for OCR fixes ", el("input", { type: "text", name: "ocrfix", value: p.models.ocrfix || "", placeholder: p.default_models.ocrfix || "" })),
+        el("label", {}, "Model for modernizing ", el("input", { type: "text", name: "modernize", value: p.models.modernize || "", placeholder: p.default_models.modernize || "" }))),
+      el("div", { class: "buttons" }, el("button", { type: "button", class: "ghost small", onclick: test }, "Test"), result));
+  }));
+  aipDialog.showModal();
+}
+
+async function saveAiProviders(close = true) {
+  const updates = {};
+  for (const box of $("#aip-list").querySelectorAll("fieldset")) {
+    const entry = { models: Object.fromEntries(["translate", "ocrfix", "modernize"].map(t => [t, box.querySelector(`[name=${t}]`).value])) };
+    const key = box.querySelector("[name=key]");
+    if (key && key.value.trim()) entry.key = key.value.trim();
+    updates[box.dataset.id] = entry;
+  }
+  aiProviders = (await api("/api/ai/providers", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(updates) })).providers;
+  for (const key of $("#aip-list").querySelectorAll("[name=key]")) key.value = "";
+  if (close) aipDialog.close();
+  if (aiDialog.open) renderAiProviderList();
+}
+
+$("#aip-form").addEventListener("submit", async e => {
+  e.preventDefault();
+  try { await saveAiProviders(true); } catch (err) {
+    $("#aip-error").textContent = err.message;
+    $("#aip-error").classList.remove("hidden");
+  }
+});
+$("#aip-close").addEventListener("click", () => aipDialog.close());
+$("#aip-cancel").addEventListener("click", () => aipDialog.close());
 
 /* ---------------------------------------------------------------- audiobook details */
 
@@ -627,7 +865,17 @@ $("#d-form").addEventListener("submit", async e => {
 let current = null; // { id, draft, rows } for a PDF; { id, draft } for an EPUB
 
 function show(section) {
-  for (const id of ["home", "review", "review-epub", "admin", "signin"]) $(`#${id}`).classList.toggle("hidden", section !== id);
+  for (const id of ["home", "library", "review", "review-epub", "admin", "signin"]) $(`#${id}`).classList.toggle("hidden", section !== id);
+  const tabs = $("#main-tabs");
+  tabs.classList.toggle("hidden", !INFO.library || !["home", "library"].includes(section));
+  for (const b of tabs.querySelectorAll("button")) {
+    b.classList.toggle("active", b.dataset.view === section);
+    b.setAttribute("aria-current", b.dataset.view === section ? "page" : "false");
+  }
+  const onLibrary = INFO.library && section === "library";
+  for (const id of ["#lib-pills", "#lib-sync", "#lib-settings-open"]) $(id).classList.toggle("hidden", !onLibrary);
+  $("#chips").classList.toggle("hidden", onLibrary);
+  if (section === "library") refreshLibrary();
   window.scrollTo(0, 0);
 }
 
@@ -982,9 +1230,21 @@ function openEpubReview(jobId, draft) {
       el("label", { class: "label", for: `opt-${o.key}` }, o.label), state,
       el("div", { class: "help" }, o.help));
   }));
-  $("#e-validation").replaceChildren(...(before && !before.ok ? before.errors.slice(0, 5).map(x => el("li", {}, `In the original: ${x}`)) : []));
+  const errors = before && !before.ok ? before.errors : [];
+  $("#e-validation").replaceChildren(...errors.slice(0, 8).map(x => fixedByEnrichment(x)
+    ? el("li", { class: "will-fix" }, "In the original, fixed when you enrich: ", x)
+    : el("li", {}, "In the original (not fixed automatically): ", x)),
+    ...(errors.length > 8 ? [el("li", { class: "muted" }, `…and ${errors.length - 8} more`)] : []));
   $("#e-note").textContent = `${s.suggestions.length} suggestions`;
   show("review-epub");
+}
+
+/* EPUBCheck errors that enrichment always repairs (enrich.py: _repair, and the HTML 4 fixes of the EPUB 3 upgrade). */
+function fixedByEnrichment(error) {
+  return /attribute "(link|vlink|alink|text|bgcolor|background)" not allowed/.test(error)
+    || (/value of attribute "id" is invalid/.test(error) && /\.ncx:\d+\)\s*$/.test(error))
+    || (/attribute "summary" not allowed/.test(error) && $("#opt-upgrade")?.checked !== false)
+    || (/http-equiv/i.test(error) && $("#opt-upgrade")?.checked !== false);
 }
 
 function updateEpubCover(hasCover, isNew) {
@@ -1311,6 +1571,368 @@ async function loadAdminJobs() {
   )));
 }
 
+/* ---------------------------------------------------------------- the book library (local app)
+   Every EPUB in the Google Drive folder, kept in step with the Kindle by the server (shelf.py). */
+
+let LIB = null;          // the last /api/library answer
+let libTimer = null;
+
+for (const b of $("#main-tabs").querySelectorAll("button")) {
+  b.addEventListener("click", () => {
+    history.replaceState(null, "", b.dataset.view === "library" ? "#library" : "#conversions");
+    show(b.dataset.view);
+  });
+}
+
+const fmtAgo = ts => {
+  if (!ts) return "";
+  const s = Math.max(0, Date.now() / 1000 - ts);
+  if (s < 60) return "just now";
+  if (s < 3600) return `${Math.round(s / 60)} min ago`;
+  if (s < 86400) return `${Math.round(s / 3600)} h ago`;
+  return fmtTime(ts);
+};
+
+async function refreshLibrary() {
+  clearTimeout(libTimer);
+  if (!INFO.library) return;
+  try {
+    LIB = await api("/api/library");
+    renderLibraryStatus();
+    renderLibrary();
+    $("#lib-error").classList.add("hidden");
+  } catch (err) {
+    $("#lib-error").textContent = `Cannot load the library: ${err.message}`;
+    $("#lib-error").classList.remove("hidden");
+  }
+  if (!$("#library").classList.contains("hidden")) libTimer = setTimeout(refreshLibrary, LIB?.sync.running ? 1500 : 10000);
+}
+
+const ICON = {
+  check: '<path d="m5 12 5 5L20 7"/>',
+  kindle: '<rect x="5" y="2" width="14" height="20" rx="2"/><path d="M9 18h6"/>',
+  cloud: '<path d="M17.5 19a4.5 4.5 0 1 0-1.4-8.8A6 6 0 0 0 4.5 12.5 3.5 3.5 0 0 0 6 19Z"/>',
+  doc: '<path d="M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8Z"/><path d="M14 3v5h5"/>',
+  clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  alert: '<path d="M12 9v4M12 17h.01"/><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z"/>',
+  headphones: '<path d="M3 18v-6a9 9 0 0 1 18 0v6"/><path d="M21 19a2 2 0 0 1-2 2h-1v-6h3ZM3 19a2 2 0 0 0 2 2h1v-6H3Z"/>',
+};
+function icon(name) {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("class", "icon");
+  svg.setAttribute("aria-hidden", "true");
+  svg.innerHTML = ICON[name] || "";
+  return svg;
+}
+
+const LANGS = { he: "Hebrew", en: "English", ar: "Arabic", fr: "French", de: "German", es: "Spanish", ru: "Russian", it: "Italian" };
+const langOf = b => (b.language || "").toLowerCase().split("-")[0];
+let libFilter = "";
+
+function renderLibraryStatus() {
+  const { drive, kindle, sync, last, books } = LIB;
+  const pills = [];
+  if (kindle.configured) {
+    const on = kindle.online === true;
+    pills.push(el("span", { class: `chip ${on ? "ok" : ""}`, title: kindle.seen ? `Last seen ${fmtAgo(kindle.seen)}` : "" },
+      el("span", { class: "dot" }), on ? "Kindle connected" : "Kindle asleep"));
+  }
+  if (drive.connected) pills.push(el("span", { class: "chip", title: drive.account }, icon("cloud"), drive.folder));
+  $("#lib-pills").replaceChildren(...pills);
+
+  const onKindle = books.filter(b => b.on_kindle).length;
+  const parts = [`${books.length} ${books.length === 1 ? "book" : "books"}`];
+  if (kindle.configured && books.length) parts.push(onKindle === books.length ? `all ${onKindle} on your Kindle` : `${onKindle} on your Kindle`);
+  if (sync.running) parts.push("syncing now…");
+  else if (last) {
+    const words = { ok: "synced", partial: "synced with problems", blocked: "sync waiting for you", failed: "last sync failed" };
+    parts.push(`${words[last.outcome] || last.outcome} ${fmtAgo(last.finished)}`);
+  }
+  const log = (last?.log || []).filter(l => !/^The Kindle is not reachable/.test(l));
+  $("#lib-summary").replaceChildren(el("span", {}, drive.connected ? parts.join(" · ") : "Your books in Google Drive, on your Kindle"),
+    log.length && !sync.running ? el("details", { class: "lib-log" }, el("summary", {}, `${log.length} ${log.length === 1 ? "change" : "changes"}`),
+      el("ul", {}, log.slice(-30).map(l => el("li", { dir: "auto" }, l)))) : "");
+
+  const connect = $("#lib-connect");
+  connect.classList.toggle("hidden", drive.connected && kindle.configured);
+  if (!drive.configured) {
+    connect.replaceChildren(icon("alert"), el("span", {}, "Google Drive is not set up: data/drive-client.json is missing."));
+  } else if (!drive.connected) {
+    connect.replaceChildren(icon("cloud"), el("span", {}, el("strong", {}, "Connect Google Drive"), " to keep your library in the Kindle Books folder."),
+      el("span", { class: "spacer" }), el("a", { class: "btn primary", href: "/api/drive/connect" }, "Connect Google Drive"));
+  } else if (!kindle.configured) {
+    connect.replaceChildren(icon("kindle"), el("span", {}, "Add your Kindle's address in Settings to sync it."));
+  }
+
+  const syncButton = $("#lib-sync");
+  syncButton.disabled = !drive.connected || sync.running;
+  syncButton.classList.toggle("spinning", !!sync.running);
+  $("#lib-add-label").classList.toggle("disabled", !drive.connected);
+  $("#lib-add").disabled = !drive.connected;
+
+  const progress = $("#lib-progress");
+  progress.classList.toggle("hidden", !sync.running);
+  if (sync.running) {
+    const pct = sync.total ? Math.round((100 * sync.done) / sync.total) : 0;
+    progress.querySelector(".progress").classList.toggle("indeterminate", !sync.total);
+    progress.querySelector(".progress > div").style.width = sync.total ? `${pct}%` : "";
+    $("#lib-progress-label").textContent = `${sync.message || "Syncing"}${sync.total ? ` · ${sync.done} of ${sync.total}` : ""}`;
+  }
+  const blocked = $("#lib-blocked");
+  blocked.classList.toggle("hidden", !sync.blocked?.length || sync.running);
+  if (sync.blocked?.length && !sync.running) {
+    blocked.replaceChildren(icon("alert"), el("div", { class: "notice-body" },
+      el("p", {}, el("strong", {}, `${sync.blocked.length} books are gone from Google Drive or the Kindle. `),
+        "That is more than usual, so nothing was deleted yet. If you deleted them, confirm and they will be deleted everywhere."),
+      el("ul", {}, sync.blocked.slice(0, 20).map(t => el("li", { dir: "auto" }, t))),
+      el("button", { type: "button", class: "danger", onclick: () => startSync(true) }, "Delete them everywhere")));
+  }
+}
+
+function libraryBooks() {
+  const q = $("#lib-search").value.trim().toLowerCase();
+  let books = LIB.books.filter(b => !q || `${b.title} ${b.authors} ${b.name}`.toLowerCase().includes(q));
+  if (libFilter === "kindle") books = books.filter(b => b.on_kindle);
+  else if (libFilter === "not-kindle") books = books.filter(b => !b.on_kindle);
+  else if (libFilter === "reading") books = books.filter(b => b.progress > 0);
+  else if (libFilter.startsWith("lang:")) books = books.filter(b => langOf(b) === libFilter.slice(5));
+  const sort = $("#lib-sort").value;
+  const collator = new Intl.Collator(undefined, { sensitivity: "base", numeric: true });
+  if (sort === "title") books.sort((a, b) => collator.compare(a.title, b.title));
+  if (sort === "authors") books.sort((a, b) => collator.compare(a.authors || "~", b.authors || "~") || collator.compare(a.title, b.title));
+  if (sort === "progress") books.sort((a, b) => (b.progress || 0) - (a.progress || 0));
+  return books;
+}
+
+function coverOf(book, big = false) {
+  const fallback = () => el("div", { class: `cover-fallback ${big ? "big" : ""}`, style: `--hue:${hueOf(book.title)}` },
+    el("span", { dir: "auto" }, book.title), book.authors ? el("small", { dir: "auto" }, book.authors) : null);
+  if (!book.cover) return fallback();
+  const img = el("img", { class: `shelf-cover ${big ? "big" : ""}`, alt: big ? `Cover of ${book.title}` : "", loading: "lazy",
+    src: `/api/library/books/${book.id}/cover?v=${book.updated}` });
+  img.addEventListener("error", () => img.replaceWith(fallback()));
+  return img;
+}
+
+function hueOf(text) {
+  let h = 0;
+  for (const ch of text || "") h = (h * 31 + ch.codePointAt(0)) % 360;
+  return h;
+}
+
+const pctOf = b => `${Math.max(1, Math.round((b.progress || 0) * 100))}%`;
+
+function bookTile(book) {
+  const mark = book.on_kindle ? el("span", { class: "mark", title: "On your Kindle" }, icon("kindle"), "Kindle")
+    : book.want_kindle ? el("span", { class: "mark waiting", title: "Copied to the Kindle at the next sync" }, icon("clock"), "Soon") : null;
+  const progress = book.progress > 0 ? el("span", { class: "read", title: `${pctOf(book)} read` }, el("span", { style: `width:${pctOf(book)}` })) : null;
+  return el("button", { type: "button", class: "tile", onclick: () => openBook(book), "aria-label": `${book.title}${book.authors ? `, ${book.authors}` : ""}` },
+    el("span", { class: "tile-cover" }, coverOf(book), mark, progress),
+    el("span", { class: "tile-text" },
+      el("span", { class: "tile-title", dir: "auto" }, book.title),
+      el("span", { class: "tile-author", dir: "auto" }, book.authors || " ")));
+}
+
+function readingCard(book) {
+  return el("button", { type: "button", class: "reading-card", onclick: () => openBook(book) },
+    el("span", { class: "reading-cover" }, coverOf(book)),
+    el("span", { class: "reading-text" },
+      el("span", { class: "reading-title", dir: "auto" }, book.title),
+      el("span", { class: "reading-author", dir: "auto" }, book.authors || ""),
+      el("span", { class: "reading-progress" },
+        el("span", { class: "reading-bar" }, el("span", { style: `width:${pctOf(book)}` })),
+        el("span", { class: "reading-pct" }, pctOf(book)))));
+}
+
+function renderChips() {
+  const books = LIB.books;
+  const langs = {};
+  for (const b of books) if (langOf(b)) langs[langOf(b)] = (langs[langOf(b)] || 0) + 1;
+  const langOptions = Object.keys(langs).length > 1
+    ? Object.entries(langs).sort((a, b) => b[1] - a[1]).map(([code, n]) => [`lang:${code}`, LANGS[code] || code.toUpperCase(), n])
+    : [];
+  const options = [
+    ["", "All", books.length],
+    ["kindle", "On Kindle", books.filter(b => b.on_kindle).length],
+    ["not-kindle", "Not on Kindle", books.filter(b => !b.on_kindle).length],
+    ["reading", "Reading", books.filter(b => b.progress > 0).length],
+    ...langOptions,
+  ].filter(([key, , n]) => key === "" || n > 0);
+  if (!options.some(([key]) => key === libFilter)) libFilter = "";
+  $("#lib-chips").replaceChildren(...options.map(([key, label, n]) =>
+    el("button", { type: "button", class: `filter-chip ${key === libFilter ? "active" : ""}`, "aria-pressed": key === libFilter ? "true" : "false",
+      onclick: () => { libFilter = key; renderLibrary(); } }, `${label} · ${n}`)));
+}
+
+function renderLibrary() {
+  const reading = LIB.books.filter(b => b.progress > 0 && b.progress < 0.995).sort((a, b) => b.updated - a.updated).slice(0, 4);
+  $("#lib-continue").classList.toggle("hidden", !reading.length || !!$("#lib-search").value.trim());
+  $("#lib-reading").replaceChildren(...reading.map(readingCard));
+  renderChips();
+  const books = libraryBooks();
+  $("#lib-grid").replaceChildren(...books.map(bookTile));
+  const empty = $("#lib-empty");
+  empty.classList.toggle("hidden", books.length > 0);
+  empty.textContent = LIB.books.length ? "No books match." : LIB.drive.connected ? "The library is empty. Sync, or add books." : "Connect Google Drive to see your library.";
+  if (openBookId) {
+    const book = LIB.books.find(b => b.id === openBookId);
+    if (book) fillBook(book); else bookDialog.close();
+  }
+}
+
+for (const id of ["#lib-search", "#lib-sort"]) $(id).addEventListener("input", () => LIB && renderLibrary());
+
+async function startSync(allowDeletes = false) {
+  try {
+    const status = await api("/api/library/sync", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ allow_deletes: allowDeletes }) });
+    Object.assign(LIB, status);
+    renderLibraryStatus();
+  } catch (err) { alert(err.message); }
+  setTimeout(refreshLibrary, 500);
+}
+$("#lib-sync").addEventListener("click", () => startSync(false));
+
+$("#lib-add").addEventListener("change", async e => {
+  const files = [...e.target.files];
+  e.target.value = "";
+  const label = $("#lib-progress-label");
+  $("#lib-progress").classList.remove("hidden");
+  for (const [i, file] of files.entries()) {
+    label.textContent = `Adding ${file.name} (${i + 1}/${files.length})`;
+    const data = new FormData();
+    data.set("file", file);
+    try { await api("/api/library/books", { method: "POST", body: data }); }
+    catch (err) { alert(`${file.name}: ${err.message}`); }
+  }
+  refreshLibrary();
+});
+
+async function addJobToLibrary(job, button) {
+  button.disabled = true;
+  button.textContent = "Adding…";
+  try {
+    await api(`/api/jobs/${job.id}/library`, { method: "POST" });
+    button.textContent = "In the library ✓";
+  } catch (err) {
+    alert(err.message);
+    button.disabled = false;
+    button.textContent = "Add to library";
+  }
+}
+
+/* ---- one book ---- */
+
+const bookDialog = $("#book");
+let openBookId = null;
+
+function openBook(book) {
+  openBookId = book.id;
+  $("#bk-error").classList.add("hidden");
+  fillBook(book);
+  bookDialog.showModal();
+}
+
+function fillBook(book) {
+  $("#bk-title").textContent = book.title;
+  $("#bk-authors").textContent = book.authors || "";
+  $("#bk-cover-box").replaceChildren(coverOf(book, true));
+  const where = $("#bk-where");
+  where.replaceChildren(
+    el("span", { class: `place ${book.in_drive ? "yes" : ""}` }, icon(book.in_drive ? "check" : "clock"), book.in_drive ? "In Google Drive" : "Not in Google Drive yet"),
+    el("span", { class: `place ${book.on_kindle ? "yes" : ""}` }, icon(book.on_kindle ? "check" : book.want_kindle ? "clock" : "kindle"),
+      book.on_kindle ? "On your Kindle" : book.want_kindle ? "Copied to the Kindle at the next sync" : "Not on the Kindle"));
+  $("#bk-reading").classList.toggle("hidden", !(book.progress > 0));
+  if (book.progress > 0) {
+    $("#bk-pct").textContent = pctOf(book);
+    $("#bk-bar").style.width = pctOf(book);
+  }
+  const rows = [
+    ["Read", book.progress > 0 ? null : book.on_kindle ? "Not started" : null],
+    ["Language", book.language ? (LANGS[langOf(book)] || book.language) : null],
+    ["Size", book.size ? fmtBytes(book.size) : null],
+    ["File", book.name],
+    ["Added", fmtTime(book.added)],
+  ].filter(([, v]) => v);
+  $("#bk-list").replaceChildren(...rows.flatMap(([k, v]) => [el("dt", {}, k), el("dd", { dir: "auto" }, v)]));
+  const kindle = $("#bk-kindle");
+  kindle.textContent = book.want_kindle ? "Remove from Kindle" : "Send to Kindle";
+  kindle.title = book.want_kindle ? "Takes it off the Kindle; it stays in the library" : "Copies it to the Kindle at the next sync";
+  $("#bk-download").href = `/api/library/books/${book.id}/epub`;
+}
+
+function bookError(message) {
+  $("#bk-error").textContent = message;
+  $("#bk-error").classList.remove("hidden");
+}
+
+$("#bk-close").addEventListener("click", () => bookDialog.close());
+bookDialog.addEventListener("close", () => { openBookId = null; });
+$("#bk-kindle").addEventListener("click", async () => {
+  const book = LIB.books.find(b => b.id === openBookId);
+  if (!book) return;
+  try {
+    await api(`/api/library/books/${book.id}/kindle`, { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ on: !book.want_kindle }) });
+    refreshLibrary();
+  } catch (err) { bookError(err.message); }
+});
+$("#bk-delete").addEventListener("click", async () => {
+  const book = LIB.books.find(b => b.id === openBookId);
+  if (!book) return;
+  if (!confirm(`Delete "${book.title}" from the library?\n\nIt is moved to Google Drive's trash (you can restore it there for 30 days) and deleted from the Kindle, with its KOReader reading position.`)) return;
+  try {
+    await api(`/api/library/books/${book.id}`, { method: "DELETE" });
+    bookDialog.close();
+    refreshLibrary();
+  } catch (err) { bookError(err.message); }
+});
+
+/* ---- settings ---- */
+
+const settingsDialog = $("#lib-settings");
+$("#lib-settings-open").addEventListener("click", () => {
+  const s = LIB.settings;
+  $("#ls-drive-folder").value = s.drive_folder;
+  $("#ls-drive-account").textContent = LIB.drive.connected ? `Connected as ${LIB.drive.account || "your Google account"}` : "Not connected";
+  $("#ls-host").value = s.host;
+  $("#ls-port").value = s.port;
+  $("#ls-user").value = s.user;
+  $("#ls-key").value = s.key;
+  $("#ls-folder").value = s.folder;
+  $("#ls-auto").checked = s.auto;
+  const wake = $("#ls-wake");
+  if (![...wake.options].some(o => Number(o.value) === s.wake_hours)) wake.append(el("option", { value: s.wake_hours }, `${s.wake_hours} hours`));
+  wake.value = String(s.wake_hours);
+  $("#ls-disconnect").classList.toggle("hidden", !LIB.drive.connected);
+  $("#ls-error").classList.add("hidden");
+  settingsDialog.showModal();
+});
+$("#ls-close").addEventListener("click", () => settingsDialog.close());
+$("#ls-cancel").addEventListener("click", () => settingsDialog.close());
+$("#ls-form").addEventListener("submit", async e => {
+  e.preventDefault();
+  try {
+    await api("/api/library/settings", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({
+      drive_folder: $("#ls-drive-folder").value, host: $("#ls-host").value, port: Number($("#ls-port").value) || 2222,
+      user: $("#ls-user").value, key: $("#ls-key").value, folder: $("#ls-folder").value,
+      auto: $("#ls-auto").checked, wake_hours: Number($("#ls-wake").value),
+    }) });
+    settingsDialog.close();
+    refreshLibrary();
+  } catch (err) {
+    $("#ls-error").textContent = err.message;
+    $("#ls-error").classList.remove("hidden");
+  }
+});
+$("#ls-disconnect").addEventListener("click", async () => {
+  if (!confirm("Disconnect Google Drive? The books stay in Drive and on the Kindle; syncing stops until you connect again.")) return;
+  await api("/api/drive/disconnect", { method: "POST" });
+  settingsDialog.close();
+  refreshLibrary();
+});
+
 /* ---------------------------------------------------------------- start */
 
 (async () => {
@@ -1322,7 +1944,12 @@ async function loadAdminJobs() {
     // Local mode has no sign-in, but /api/me still says whether audiobooks are on.
     try { await loadMe(); } catch { /* no audiobook buttons then */ }
   }
-  show("home");
+  if (MODE === "server") $("#jobs-title").textContent = "Your books";
+  if (INFO.library) {
+    show(location.hash === "#conversions" ? "home" : "library");
+  } else {
+    show("home");
+  }
   refreshJobs();
 })();
 

@@ -9,6 +9,8 @@ Engines:
   * chatterbox: Chatterbox Multilingual (open source, MIT). Hebrew and English, on the GPU at about real time.
     Its voices are copied from a short BlueTTS recording of the voice of the same name.
   * edge: Microsoft Edge's online read-aloud voices. Free and fast, but an unofficial service that may change.
+  * gemini: Gemini 3.8 Flash TTS through Google's Gemini API (the worker needs a Gemini API key). Expressive; the
+    free tier limits requests per day, and the worker waits those limits out.
 """
 
 from __future__ import annotations
@@ -22,6 +24,44 @@ STATIC = Path(__file__).parent / "web" / "static"
 CHARS_PER_SECOND = {"he": 14.0, "en": 16.0}
 
 ENGINES: dict[str, dict] = {
+    "gemini": {
+        "label": "Gemini (Google)",
+        "about": "Google's Gemini 3.8 Flash TTS: expressive, natural narration. Book text is sent to Google; on the free "
+                 "tier Google may use it, and a long book can take more than a day because of daily request limits.",
+        "languages": ["he", "en"],
+        "voices": [
+            {"id": "narrator-m", "label": "Israeli narrator (male, designed)", "gender": "male"},
+            {"id": "narrator-m2", "label": "Israeli narrator 2 (male, designed: calmer, suits the genre)", "gender": "male"},
+            {"id": "narrator-f", "label": "Israeli narrator (female, designed)", "gender": "female"},
+            {"id": "charon", "label": "Charon — informative", "gender": "male"},
+            {"id": "sadaltager", "label": "Sadaltager — knowledgeable", "gender": "male"},
+            {"id": "iapetus", "label": "Iapetus — clear", "gender": "male"},
+            {"id": "algieba", "label": "Algieba — smooth", "gender": "male"},
+            {"id": "sulafat", "label": "Sulafat — warm", "gender": "female"},
+            {"id": "kore", "label": "Kore — firm", "gender": "female"},
+        ],
+        "qualities": {"standard": 3.0},
+    },
+    "deepdub": {
+        "label": "Deepdub",
+        "about": "Online Deepdub voices. Book text is sent to Deepdub; generation uses your account credits and may cost money.",
+        "languages": ["he", "en"],
+        "voices": [
+            {"id": "flavio", "label": "Flavio — storyteller", "gender": "male", "language": "he"},
+            {"id": "dalia", "label": "Dalia — conversational", "gender": "female", "language": "he"},
+            {"id": "raquel", "label": "Raquel — conversational", "gender": "female", "language": "he"},
+            {"id": "mario", "label": "Mario — storyteller", "gender": "male", "language": "en"},
+            {"id": "thomas", "label": "Thomas — dramatic", "gender": "male", "language": "en"},
+        ],
+        "qualities": {"standard": 2.5},
+    },
+    "f5": {
+        "label": "F5-TTS Hebrew",
+        "about": "Local Hebrew narration on an NVIDIA GPU. Fast uses fewer steps and may sound less natural.",
+        "languages": ["he"],
+        "voices": [{"id": "male-b", "label": "Voice B", "gender": "male"}],
+        "qualities": {"standard": 1.8, "balanced": 2.1, "fast": 2.4},
+    },
     "blue": {
         "label": "BlueTTS",
         "about": "Open source. Natural Hebrew, reads numbers and English words.",
@@ -62,7 +102,7 @@ ENGINES: dict[str, dict] = {
         "qualities": {"standard": 30.0},
     },
 }
-QUALITY_LABELS = {"smooth": "Smooth", "standard": "Standard"}
+QUALITY_LABELS = {"smooth": "Smooth", "standard": "Standard", "balanced": "Balanced (faster)", "fast": "Fast (lower quality)"}
 SPEEDS = (0.8, 0.9, 1.0, 1.1, 1.2)
 DEFAULT = {"engine": "blue", "voice": "noa", "speed": 0.9, "quality": "smooth"}
 
@@ -96,7 +136,11 @@ def catalog(speeds: dict[str, float] | None = None) -> dict:
         voices = []
         for v in engine["voices"]:
             langs = [v["language"]] if "language" in v else engine["languages"]
-            voices.append({**v, "languages": langs, "samples": {lang: sample_url(key, v["id"], lang) for lang in langs}})
+            samples = {lang: sample_url(key, v["id"], lang) for lang in langs}
+            if key == "f5":
+                samples.update({f"{lang}-{quality}": sample_url(key, v["id"], f"{lang}-{quality}")
+                                for lang in langs for quality in ("balanced", "fast")})
+            voices.append({**v, "languages": langs, "samples": samples})
         qualities = [{"id": q, "label": QUALITY_LABELS[q], "factor": speeds.get(f"{key}/{q}", f)} for q, f in engine["qualities"].items()]
         engines.append({"id": key, "label": engine["label"], "about": engine["about"], "languages": engine["languages"],
                         "voices": voices, "qualities": qualities})

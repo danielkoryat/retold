@@ -37,6 +37,41 @@ def test_text_preparation():
     assert intro("הזר", ["אלבר קאמי"], "he") == "הזר. מאת אלבר קאמי."
 
 
+def test_f5_adapter_uses_persistent_process_and_splits_long_text(tmp_path, monkeypatch):
+    import sys
+    from pdf2epub_voice.engines import f5
+
+    runner = tmp_path / "fake_f5.py"
+    runner.write_text(
+        'import json, sys, wave\n'
+        'for line in sys.stdin:\n'
+        ' r=json.loads(line)\n'
+        ' with wave.open(r["output"], "wb") as f:\n'
+        '  f.setnchannels(1); f.setsampwidth(2); f.setframerate(24000)\n'
+        '  f.writeframes(b"\\x01\\x00"*(r["steps"] * 15))\n'
+        ' print(json.dumps({"ok": True}), flush=True)\n', encoding="utf-8")
+    monkeypatch.setattr(f5, "PYTHON", Path(sys.executable))
+    monkeypatch.setattr(f5, "RUNNER", runner)
+    engine = f5.F5Engine()
+    try:
+        # English avoids invoking the Hebrew number normalizer in this transport test.
+        audio = engine.synthesize("A sentence. " * 30, "en", "male-b", 1.0, "standard")
+        assert len(audio) > 240
+        assert engine.proc.poll() is None
+        assert len(engine.synthesize("Another sentence.", "en", "male-b", 1.0, "standard")) == 240
+        assert len(engine.synthesize("Another sentence.", "en", "male-b", 1.0, "balanced")) == 180
+        assert len(engine.synthesize("Another sentence.", "en", "male-b", 1.0, "fast")) == 120
+        (tmp_path / "f5-fast.request").touch()
+        assert engine.configure_job(tmp_path)
+        assert len(engine.synthesize("Another sentence.", "en", "male-b", 1.0, "standard")) == 120
+        (tmp_path / "f5-fast.request").unlink()
+        assert not engine.configure_job(tmp_path)
+        assert len(engine.synthesize("Another sentence.", "en", "male-b", 1.0, "standard")) == 240
+    finally:
+        engine.close()
+        engine.proc.wait(timeout=10)
+
+
 def test_chapter_marks():
     meta = ffmetadata("A; B", ["X=Y"], [ChapterAudio("One", Path("a"), 1.5), ChapterAudio("Two", Path("b"), 2.0)], "en")
     assert "title=A\\; B" in meta and "artist=X\\=Y" in meta
@@ -387,3 +422,20 @@ def test_blue_gets_no_digits_in_hebrew():
     asked.clear()
     engine.synthesize("In 1914 about 70,000 people.", "en", "noa", 1.0, "smooth")
     assert asked == ["In 1914 about 70,000 people."]  # English numbers are left to espeak
+
+
+@needs_ffmpeg
+def test_scarce_engine_reads_titles_with_the_text(tmp_path: Path):
+    """An engine with few requests (Gemini's free tier) gets the opening and chapter title in the first passage."""
+
+    class Scarce(Tone):
+        group_chars = 1000
+        merge_headings = True
+
+    site, engine = FakeSite(), Scarce()
+    client = Client("https://site.test", "t" * 40, "laptop", transport=httpx.MockTransport(site))
+    Reader(client, Engines(engine), tmp_path).read(client.claim(["blue"], {}))
+    assert site.finished and site.finished["chapters"] == 2
+    assert engine.calls == [("Test Book. By A. Writer.\nOne\nThe first paragraph.", "en"), ("שלום עולם", "he"),
+                            ("The second chapter has no title.", "en")]
+    assert site.progress[-1]["done"] == site.progress[-1]["total"]

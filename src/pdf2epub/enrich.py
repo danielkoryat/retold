@@ -67,6 +67,62 @@ _TABLE_SUMMARY = re.compile(r"(<table\b[^>]*?)\s+summary=(\"[^\"]*\"|'[^']*')", 
 _META_TAG = re.compile(r"<meta\b[^>]*>", re.IGNORECASE)
 
 
+_BODY_TAG = re.compile(r"<body\b[^>]*>", re.IGNORECASE)
+# HTML 4 presentation attributes on <body> (Word and Calibre leave link="blue" vlink="purple"); XHTML 1.1 and
+# HTML5 reject them, and readers ignore them anyway.
+_BODY_HTML4 = re.compile(r"\s+(?:link|vlink|alink|text|bgcolor|background)\s*=\s*(\"[^\"]*\"|'[^']*')", re.IGNORECASE)
+_NCX_ID = re.compile(r"(\sid\s*=\s*)([\"'])(.*?)\2")
+_XML_NAME = re.compile(r"^[A-Za-z_][\w.\-]*$")
+
+
+def _strip_body_html4(text: str) -> str:
+    return _BODY_TAG.sub(lambda m: _BODY_HTML4.sub("", m.group(0)), text, count=1)
+
+
+def _repair(pkg: "EpubPackage", changes: list[str]) -> None:
+    """Errors EPUBCheck reports in EPUB 2 and 3 alike that are safe to fix: HTML 4 attributes on <body>, and NCX
+    ids that are not XML names (a navPoint id starting with a digit, such as a bare UUID)."""
+    bodies = 0
+    for item in pkg.items():
+        if "html" not in (item.get("media-type") or ""):
+            continue
+        path = pkg.item_path(item)
+        if path not in pkg.files:
+            continue
+        text = pkg.text(path)
+        new = _strip_body_html4(text)
+        if new != text:
+            pkg.set_text(path, new)
+            bodies += 1
+    if bodies:
+        changes.append(f"Removed old HTML 4 link colours from {bodies} {'page' if bodies == 1 else 'pages'} (not allowed in EPUB)")
+    ncx = pkg.ncx_item()
+    if ncx is None or pkg.item_path(ncx) not in pkg.files:
+        return
+    path = pkg.item_path(ncx)
+    text = pkg.text(path)
+    taken = {m.group(3) for m in _NCX_ID.finditer(text)}
+    fixed = 0
+
+    def fix(m: re.Match[str]) -> str:
+        nonlocal fixed
+        value = m.group(3)
+        if _XML_NAME.match(value):
+            return m.group(0)
+        base = "id-" + re.sub(r"[^\w.\-]", "-", value)
+        new, n = base, 2
+        while new in taken:
+            new, n = f"{base}-{n}", n + 1
+        taken.add(new)
+        fixed += 1
+        return f"{m.group(1)}{m.group(2)}{new}{m.group(2)}"
+
+    new_text = _NCX_ID.sub(fix, text)
+    if fixed:
+        pkg.set_text(path, new_text)
+        changes.append(f"Fixed {fixed} invalid {'id' if fixed == 1 else 'ids'} in the NCX table of contents")
+
+
 def _fix_content_type_meta(text: str) -> str:
     """HTML5 only allows http-equiv content-type with the value "text/html; charset=utf-8"."""
 
@@ -843,6 +899,7 @@ def enrich_epub(data: bytes, opts: EnrichOptions | None = None) -> tuple[bytes, 
     opts = opts or EnrichOptions()
     pkg = EpubPackage(data)
     changes: list[str] = []
+    _repair(pkg, changes)
     if opts.upgrade and not pkg.is_epub3:
         _upgrade_to_epub3(pkg, changes)
 

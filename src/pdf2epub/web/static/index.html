@@ -9,17 +9,87 @@
 </head>
 <body>
   <header class="topbar">
-    <div class="brand">
-      <svg viewBox="0 0 32 32" aria-hidden="true"><rect x="6" y="3" width="20" height="26" rx="3"/><path d="M11 10h10M11 15h10M11 20h6"/></svg>
-      <span>PDF <span class="arrow">→</span> EPUB</span>
+    <div class="topbar-inner">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24"><path d="M2 5.5C4.5 4 8 4 12 6c4-2 7.5-2 10-.5V19c-2.5-1.5-6-1.5-10 .5-4-2-7.5-2-10-.5Z"/><path d="M12 6v13.5"/></svg>
+        </span>
+        <span>PDF to EPUB</span>
+      </div>
+      <!-- Local app: the book library (Google Drive + Kindle) and the conversions -->
+      <nav id="main-tabs" class="segmented hidden" aria-label="Main">
+        <button type="button" data-view="library">Library</button>
+        <button type="button" data-view="home">Convert</button>
+      </nav>
+      <div class="topbar-end">
+        <div class="chips" id="chips"></div>
+        <div class="chips hidden" id="lib-pills"></div>
+        <div class="account" id="account"></div>
+        <button type="button" id="lib-sync" class="hidden">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 0 1-15.5 6.2L3 16"/><path d="M3 12a9 9 0 0 1 15.5-6.2L21 8"/><path d="M21 3v5h-5"/><path d="M3 21v-5h5"/></svg><span>Sync</span>
+        </button>
+        <button type="button" id="lib-settings-open" class="icon-button hidden" aria-label="Library settings" title="Library settings">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z"/></svg>
+        </button>
+        <button id="restart-app" class="icon-button hidden" type="button" aria-label="Restart app" title="Restart app">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v9"/><path d="M6.3 6.3a8 8 0 1 0 11.4 0"/></svg>
+        </button>
+        <span id="restart-status" role="status" aria-live="polite"></span>
+      </div>
     </div>
-    <div class="chips" id="chips"></div>
-    <div class="account" id="account"></div>
-    <button id="restart-app" class="hidden" type="button">Restart app</button>
-    <span id="restart-status" role="status" aria-live="polite"></span>
   </header>
 
   <main>
+    <section id="library" class="hidden">
+      <div class="hero">
+        <div class="hero-text">
+          <h1>Your library</h1>
+          <div id="lib-summary" class="hero-sub"></div>
+        </div>
+        <div class="hero-actions">
+          <label class="searchbox">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+            <input id="lib-search" type="search" placeholder="Search title or author" aria-label="Search title or author" dir="auto">
+          </label>
+          <label class="btn primary" id="lib-add-label">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Add books
+            <input type="file" id="lib-add" accept=".epub,application/epub+zip" multiple hidden>
+          </label>
+        </div>
+      </div>
+
+      <div id="lib-connect" class="notice hidden"></div>
+      <div id="lib-progress" class="notice hidden">
+        <div class="progress"><div></div></div>
+        <span class="muted" id="lib-progress-label"></span>
+      </div>
+      <div id="lib-blocked" class="notice warn hidden" role="alert"></div>
+      <p id="lib-error" class="notice bad hidden" role="alert"></p>
+
+      <section id="lib-continue" class="hidden" aria-labelledby="lib-continue-title">
+        <h2 class="eyebrow" id="lib-continue-title">Continue reading</h2>
+        <div id="lib-reading" class="reading-row"></div>
+      </section>
+
+      <section aria-labelledby="lib-all-title">
+        <div class="shelf-bar">
+          <h2 class="eyebrow" id="lib-all-title">All books</h2>
+          <div id="lib-chips" class="filter-chips" role="group" aria-label="Show"></div>
+          <span class="spacer"></span>
+          <label class="sort">Sort
+            <select id="lib-sort">
+              <option value="added">Recently added</option>
+              <option value="title">Title</option>
+              <option value="authors">Author</option>
+              <option value="progress">Reading progress</option>
+            </select>
+          </label>
+        </div>
+        <div id="lib-grid" class="shelf"></div>
+        <p id="lib-empty" class="muted empty hidden"></p>
+      </section>
+    </section>
+
     <!-- Sign-in (server mode) -->
     <section id="signin" class="hidden">
       <div class="card signin-card">
@@ -46,16 +116,30 @@
 
     <!-- Home: upload + job list -->
     <section id="home">
-      <form id="upload" class="card">
+      <div class="hero" id="convert-hero">
+        <div class="hero-text">
+          <h1>Convert a book</h1>
+          <p class="hero-sub">PDFs become EPUBs, scanned ones too. EPUBs get repaired and enriched for Kindle.</p>
+        </div>
+      </div>
+      <form id="upload" class="card upload-card">
         <label id="drop" class="drop" for="file">
           <input id="file" name="file" type="file" accept="application/pdf,.pdf,application/epub+zip,.epub" hidden>
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4m0 0-4 4m4-4 4 4M5 15v3a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-3"/></svg>
-          <strong id="drop-title">Drop a PDF or EPUB here, or click to choose</strong>
-          <span id="drop-sub" class="muted">PDFs are converted (born-digital or scanned) · EPUBs are enriched</span>
+          <span class="drop-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4M7 9l5-5 5 5"/><path d="M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/></svg></span>
+          <strong id="drop-title">Drop a PDF or EPUB here</strong>
+          <span id="drop-sub" class="muted">or <span class="link-text">choose a file</span> · PDFs are converted, EPUBs are enriched</span>
         </label>
 
+        <div class="upload-row">
+          <label class="check"><input type="checkbox" name="review" checked> Review chapters before building</label>
+          <label class="check hidden" id="add-to-library-box"><input type="checkbox" name="add_to_library" checked> Add to my library when done</label>
+          <span class="spacer"></span>
+          <div id="upload-progress" class="progress hidden"><div></div></div>
+          <button id="convert" class="primary" type="submit" disabled>Convert</button>
+        </div>
+
         <details class="options">
-          <summary>Options</summary>
+          <summary>More options</summary>
           <div class="grid">
             <label>Title <input name="title" dir="auto" placeholder="From the PDF"></label>
             <label>Author <input name="author" dir="auto" placeholder="Comma-separated"></label>
@@ -78,18 +162,12 @@
             <label>OCR language <input name="ocr_lang" placeholder="Detect (e.g. heb, eng, fra)"></label>
             <div class="checks">
               <label class="check"><input type="checkbox" name="cover" checked> Use page 1 as the cover</label>
-              <label class="check"><input type="checkbox" name="review" checked> Review chapters before building</label>
             </div>
           </div>
         </details>
-
-        <div class="actions">
-          <div id="upload-progress" class="progress hidden"><div></div></div>
-          <button id="convert" class="primary" type="submit" disabled>Convert</button>
-        </div>
       </form>
 
-      <h2 class="section-title">Library</h2>
+      <h2 class="eyebrow" id="jobs-title">Recent</h2>
       <input id="search" class="search" type="search" placeholder="Search by title, author or file name" dir="auto">
       <div id="jobs" class="jobs"></div>
       <p id="no-jobs" class="muted empty hidden">Nothing here yet.</p>
@@ -267,6 +345,14 @@
           <label id="ab-quality-box">Quality <select id="ab-quality"></select></label>
         </div>
         <p id="ab-about" class="muted small"></p>
+        <label>Chapters
+          <select id="ab-scope"><option value="all">Entire book</option><option value="selected">Choose chapters</option></select>
+        </label>
+        <div id="ab-chapter-picker" class="hidden">
+          <p id="ab-chapter-status" class="muted small" aria-live="polite"></p>
+          <div id="ab-chapter-actions" class="hidden"><button type="button" class="ghost" id="ab-select-all">Select all</button> <button type="button" class="ghost" id="ab-select-none">Clear</button> <button type="button" class="ghost" id="ab-reload-chapters">Reload</button></div>
+          <div id="ab-chapter-list" class="audiobook-chapters"></div>
+        </div>
         <p id="ab-estimate" class="small"></p>
         <p id="ab-error" class="error hidden" role="alert"></p>
         <div class="buttons dialog-actions">
@@ -276,6 +362,52 @@
       </div>
     </form>
     <audio id="ab-audio" preload="none"></audio>
+  </dialog>
+
+  <dialog id="ai-dialog" aria-labelledby="ai-title">
+    <form id="ai-form">
+      <div class="dialog-head">
+        <h3 id="ai-title">Translate to Hebrew</h3>
+        <button class="ghost" type="button" id="ai-close" aria-label="Close">✕</button>
+      </div>
+      <div class="dialog-body">
+        <p class="muted"><bdi id="ai-book"></bdi></p>
+        <p id="ai-about" class="small"></p>
+        <label>AI providers, in order <span class="muted small">(when one reaches its limit, the next one continues)</span></label>
+        <div id="ai-provider-list" class="ai-providers"></div>
+        <p class="small"><button type="button" class="ghost small" id="ai-setup">Set up providers and API keys…</button></p>
+        <label id="ai-title-box">Hebrew title <span class="muted small">(optional; translated automatically if empty)</span>
+          <input id="ai-book-title" type="text" dir="rtl" maxlength="300">
+        </label>
+        <label>Notes for the model <span class="muted small">(optional: names, style, anything special about this book)</span>
+          <textarea id="ai-notes" rows="3" maxlength="4000" dir="auto"></textarea>
+        </label>
+        <p id="ai-error" class="error hidden" role="alert"></p>
+        <div class="buttons dialog-actions">
+          <button type="button" class="ghost" id="ai-cancel">Cancel</button>
+          <button type="submit" class="primary" id="ai-submit">Start</button>
+        </div>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="ai-providers-dialog" aria-labelledby="aip-title">
+    <form id="aip-form">
+      <div class="dialog-head">
+        <h3 id="aip-title">AI providers</h3>
+        <button class="ghost" type="button" id="aip-close" aria-label="Close">✕</button>
+      </div>
+      <div class="dialog-body">
+        <p class="muted small">Keys are saved only on this computer (in the app's data folder) and sent only to their own
+          provider. Free tiers have limits; a job uses the next provider in its list when one runs out.</p>
+        <div id="aip-list"></div>
+        <p id="aip-error" class="error hidden" role="alert"></p>
+        <div class="buttons dialog-actions">
+          <button type="button" class="ghost" id="aip-cancel">Close</button>
+          <button type="submit" class="primary" id="aip-save">Save</button>
+        </div>
+      </div>
+    </form>
   </dialog>
 
   <dialog id="details" aria-labelledby="d-head">
@@ -304,6 +436,89 @@
         <div class="buttons dialog-actions">
           <button type="button" class="ghost" id="d-cancel">Cancel</button>
           <button type="submit" class="primary" id="d-submit">Save</button>
+        </div>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="book" aria-labelledby="bk-title">
+    <div class="bk-main">
+      <div class="bk-cover" id="bk-cover-box"></div>
+      <div class="bk-facts">
+        <div class="bk-head">
+          <div class="bk-names">
+            <h2 id="bk-title" dir="auto"></h2>
+            <p class="bk-authors" id="bk-authors" dir="auto"></p>
+          </div>
+          <button class="icon-button" type="button" id="bk-close" aria-label="Close">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
+          </button>
+        </div>
+        <div class="bk-where" id="bk-where"></div>
+        <div class="bk-reading hidden" id="bk-reading">
+          <div class="bk-reading-top"><span>Reading in KOReader</span><strong id="bk-pct"></strong></div>
+          <div class="bk-reading-bar"><div id="bk-bar"></div></div>
+        </div>
+        <dl class="bk-list" id="bk-list"></dl>
+        <p id="bk-error" class="error hidden" role="alert"></p>
+      </div>
+    </div>
+    <div class="bk-actions">
+      <button type="button" class="ghost danger" id="bk-delete">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14"/></svg>Delete from library
+      </button>
+      <span class="spacer"></span>
+      <button type="button" id="bk-kindle"></button>
+      <a class="btn primary" id="bk-download">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>Download EPUB
+      </a>
+    </div>
+  </dialog>
+
+  <dialog id="lib-settings" aria-labelledby="ls-head">
+    <form id="ls-form">
+      <div class="dialog-head">
+        <h3 id="ls-head">Library settings</h3>
+        <button class="ghost" type="button" id="ls-close" aria-label="Close">✕</button>
+      </div>
+      <div class="dialog-body">
+        <h4 class="ls-section">Google Drive</h4>
+        <div class="grid">
+          <label class="span2">Library folder in My Drive <input id="ls-drive-folder" required></label>
+          <p class="muted small span2" id="ls-drive-account"></p>
+        </div>
+        <h4 class="ls-section">Kindle (KOReader's SSH server)</h4>
+        <div class="grid">
+          <label>Address <input id="ls-host" placeholder="10.0.0.113"></label>
+          <label>Port <input id="ls-port" type="number" min="1" max="65535"></label>
+          <label>User <input id="ls-user"></label>
+          <label>Private key file <input id="ls-key" dir="ltr"></label>
+          <label class="span2">Books folder on the Kindle <input id="ls-folder" dir="ltr"></label>
+        </div>
+        <h4 class="ls-section">Syncing</h4>
+        <div class="grid">
+          <label class="check span2"><input type="checkbox" id="ls-auto"> Sync by itself while the app runs (when the Kindle wakes up, and every 15 minutes)</label>
+          <label class="span2">Wake the sleeping Kindle to sync every
+            <select id="ls-wake">
+              <option value="0">Never (sync only when I use the Kindle)</option>
+              <option value="1">hour</option>
+              <option value="2">2 hours</option>
+              <option value="3">3 hours</option>
+              <option value="6">6 hours</option>
+              <option value="12">12 hours</option>
+              <option value="24">day</option>
+            </select>
+          </label>
+          <p class="muted small span2">The Kindle wakes up in the background (its screen stays as it is), turns on Wi-Fi for up to three
+            minutes while this app syncs, and goes back to sleep. Each wake-up uses a little battery. A KOReader plugin does this;
+            it is installed at the next sync and starts after KOReader restarts.</p>
+        </div>
+        <p id="ls-error" class="error hidden" role="alert"></p>
+        <div class="buttons dialog-actions">
+          <button type="button" class="ghost danger" id="ls-disconnect">Disconnect Google Drive</button>
+          <span class="spacer"></span>
+          <button type="button" class="ghost" id="ls-cancel">Cancel</button>
+          <button type="submit" class="primary">Save</button>
         </div>
       </div>
     </form>

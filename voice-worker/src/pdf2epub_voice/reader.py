@@ -165,10 +165,17 @@ class Reader:
         total = sum(len(ch["title"]) + sum(len(p["text"]) for p in ch["paragraphs"]) for ch in chapters)
         progress = _Progress(self.client, job_id, total, self.stall_seconds)
         progress.say(f"Reading {len(chapters)} chapters with {o['engine']} / {o['voice']}" + (f" (attempt {job['attempts']})" if job.get("attempts", 1) > 1 else ""))
+        if o["engine"] == "f5" and engine.configure_job(work):
+            progress.say("Fast F5 requested: remaining chapters use 8 steps; completed chapters are kept")
+        if hasattr(engine, "keepalive"):  # an online engine waiting out a rate limit is not stuck
+            engine.keepalive, engine.report = progress.touch, progress.say
+        if hasattr(engine, "genre"):  # an engine that takes reading directions suits them to the book
+            engine.genre = str(script.get("genre") or "")
         progress.touch()  # loading the engine (a download, the first time) is not reading
         progress.start()
         started = time.monotonic()
         encoder = Encoder(work / "book.aac")  # every chapter, as soon as it is there (those read before too)
+        _stay_awake(True)  # a book takes hours (with an online engine's limits, days): Windows must not idle-sleep
         try:
             done: list[ChapterAudio] = []
             book_cues = []
@@ -224,6 +231,7 @@ class Reader:
         finally:
             encoder.stop()
             progress.stopped.set()
+            _stay_awake(False)
 
     def _chapter(self, engine: Engine, o: dict, lang: str, chapter: dict, opening: dict | None, progress: _Progress, cues: list | None = None) -> np.ndarray:
         def speak(text: str, text_lang: str) -> np.ndarray:
@@ -239,25 +247,39 @@ class Reader:
             return audio
 
         parts: list[np.ndarray] = []
-        if opening is not None:  # the book opens with its title and author
-            parts += [speak(intro(opening["title"], opening["authors"], lang), lang), silence(PAUSE_HEADING * 1.5)]
-        if chapter["title"]:
-            parts += [speak(chapter["title"], _lang_of(chapter["title"], lang)), silence(PAUSE_HEADING)]
-            progress.done += len(chapter["title"])
         group: list[dict] = []
+        # An engine whose requests are scarce (Gemini's free tier: 10 a day) reads the opening, the chapter title and
+        # headings as part of the passage that follows them, rather than each in a request of its own.
+        merge = bool(getattr(engine, "merge_headings", False)) and bool(engine.group_chars)
+        if opening is not None:  # the book opens with its title and author
+            words = intro(opening["title"], opening["authors"], lang)
+            if merge:
+                group.append({"text": words, "lang": lang, "kind": "intro"})
+            else:
+                parts += [speak(words, lang), silence(PAUSE_HEADING * 1.5)]
+        if chapter["title"]:
+            title_lang = _lang_of(chapter["title"], lang)
+            if merge and (not group or group[0]["lang"] == title_lang):
+                group.append({"text": chapter["title"], "lang": title_lang, "kind": "heading"})
+            else:
+                if group:  # the opening, in another language than the title
+                    parts += [speak(group[0]["text"], group[0]["lang"]), silence(PAUSE_HEADING * 1.5)]
+                    group.clear()
+                parts += [speak(chapter["title"], title_lang), silence(PAUSE_HEADING)]
+                progress.done += len(chapter["title"])
 
         def flush() -> None:
             if group:
                 text = "\n".join(p["text"] for p in group)
                 parts.extend([speak(text, group[0]["lang"]), silence(PAUSE_PARAGRAPH)])
-                progress.done += sum(len(p["text"]) for p in group)
+                progress.done += sum(len(p["text"]) for p in group if p["kind"] != "intro")
                 group.clear()
 
         for p in chapter["paragraphs"]:
             if p["kind"] == "break":
                 flush()
                 parts.append(silence(PAUSE_BREAK))
-            elif p["kind"] == "heading" or not engine.group_chars:
+            elif (p["kind"] == "heading" and not merge) or not engine.group_chars:
                 flush()
                 parts += [speak(p["text"], p["lang"]), silence(PAUSE_HEADING if p["kind"] == "heading" else PAUSE_PARAGRAPH)]
                 progress.done += len(p["text"])
@@ -274,6 +296,19 @@ class Reader:
         for folder in self.cache.iterdir():
             if folder != keep and folder.is_dir() and folder.stat().st_mtime < cutoff:
                 shutil.rmtree(folder, ignore_errors=True)
+
+
+def _stay_awake(on: bool) -> None:
+    """While a book is read, ask Windows not to sleep when idle (closing the lid still sleeps)."""
+    if os.name != "nt":
+        return
+    try:
+        import ctypes
+
+        ES_CONTINUOUS, ES_SYSTEM_REQUIRED = 0x80000000, 0x00000001
+        ctypes.windll.kernel32.SetThreadExecutionState(ES_CONTINUOUS | (ES_SYSTEM_REQUIRED if on else 0))
+    except Exception as exc:  # never a reason to stop reading
+        log.warning("Could not keep the computer awake: %s", exc)
 
 
 def _exit(code: int) -> None:

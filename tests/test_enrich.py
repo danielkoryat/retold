@@ -32,7 +32,7 @@ def epub2(lang="en", text=ENG) -> bytes:
     xhtml = ('<?xml version="1.0" encoding="utf-8"?>\n<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.1//EN" '
              '"http://www.w3.org/TR/xhtml11/DTD/xhtml11.dtd">\n<html xmlns="http://www.w3.org/1999/xhtml"><head>'
              '<meta content="text/html; charset=UTF-8" http-equiv="Content-Type"/><title>{t}</title>'
-             '<link rel="stylesheet" type="text/css" href="style.css"/></head><body><h1>{t}</h1><p>{x}</p>{extra}</body></html>')
+             '<link rel="stylesheet" type="text/css" href="style.css"/></head><body link="blue" vlink="purple"><h1>{t}</h1><p>{x}</p>{extra}</body></html>')
     table = '<table summary="data"><tr><td>1</td></tr></table>'
     opf = f'''<?xml version="1.0" encoding="utf-8"?>
 <package xmlns="http://www.idpf.org/2007/opf" version="2.0" unique-identifier="bookid">
@@ -54,7 +54,7 @@ def epub2(lang="en", text=ENG) -> bytes:
     ncx = '''<?xml version="1.0" encoding="utf-8"?>
 <ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1"><head><meta name="dtb:uid" content="urn:uuid:12345678-1234-1234-1234-123456789abc"/></head>
 <docTitle><text>Old Book</text></docTitle><navMap>
-<navPoint id="n1" playOrder="1"><navLabel><text>One</text></navLabel><content src="c1.xhtml"/></navPoint>
+<navPoint id="9261ae6b-09ef-49d7" playOrder="1"><navLabel><text>One</text></navLabel><content src="c1.xhtml"/></navPoint>
 <navPoint id="n2" playOrder="2"><navLabel><text>Two</text></navLabel><content src="c2.xhtml"/>
  <navPoint id="n3" playOrder="3"><navLabel><text>Three</text></navLabel><content src="c3.xhtml"/></navPoint></navPoint>
 </navMap></ncx>'''
@@ -133,6 +133,9 @@ def test_enrich_upgrades_epub2(tmp_path: Path):
     assert pkg.version == "3.0" and pkg.nav_item() is not None
     assert "cover-image" in pkg.properties(pkg.item("cover-img"))
     assert "<!DOCTYPE html>" in pkg.text("OEBPS/c1.xhtml") and "summary=" not in pkg.text("OEBPS/c1.xhtml")
+    assert 'vlink=' not in pkg.text("OEBPS/c1.xhtml") and '<body>' in pkg.text("OEBPS/c1.xhtml")
+    assert 'id="id-9261ae6b-09ef-49d7"' in pkg.text("OEBPS/toc.ncx")
+    assert any("HTML 4 link colours" in c for c in changes) and any("NCX" in c for c in changes)
     nav = pkg.text(pkg.item_path(pkg.nav_item()))
     assert "Three" in nav and nav.index("Two") < nav.index("<ol>", nav.index("Two"))  # nested entry kept
     assert pkg.meta_property("dcterms:modified")

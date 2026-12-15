@@ -14,6 +14,9 @@ takes a second or two even for a 400 MB book.
 |---|---|---|---|---|
 | **BlueTTS** (default) | Open-source model by the authors of Phonikud. Natural Hebrew; reads numbers, dates and English words inside Hebrew. Voices: Noa, Lily, Daniel, Adam. | about 7x faster than real time on the GPU (2.5x on the processor alone) | about half of real time | Code MIT; the model files state no license |
 | **Chatterbox** | Resemble AI's open multilingual model, on the GPU. Livelier, slower. Its voices copy BlueTTS's voices of the same name from a short recording. | about real time | not offered (no GPU) | MIT |
+| **Deepdub** | Online Hebrew and English voices, including the Hebrew storyteller Flavio. Sends book text to Deepdub and uses account credits. | depends on service and network | only when a key is configured | Commercial service; account charges may apply |
+| **F5-TTS Hebrew** | Hebrew model with the local male Voice B audition reference. | roughly 2.5x real time in a short test | not offered | Model Apache-2.0; reference from Google FLEURS (CC BY 4.0) |
+| **Gemini (Google)** | Google's Gemini 3.8 Flash TTS: expressive, natural narration in Hebrew and English. Two Israeli narrators designed for it (male and female) and six of Gemini's own voices. Sends book text to Google. | about 3x faster than real time, plus waits for Google's limits | only when a key is configured | Google's terms; free tier: Google may use what is sent, and requests per day are limited |
 | **Microsoft Edge voices** | Microsoft's online read-aloud voices (Hila and Avri in Hebrew; Ava, Andrew, Sonia and Ryan in English). | many times faster than real time | the same | Free, but an unofficial use of Microsoft's service that may change or stop |
 
 A 200-page book is about 300,000 letters: roughly 7 hours of Hebrew audio (5 in English). With BlueTTS on
@@ -22,6 +25,18 @@ Chatterbox on the laptop about 7 to 8. The voice worker measures its own speed o
 bases its estimates on that.
 
 Speed (80% to 120%) changes how fast the narrator reads; the dialog plays a sample of each voice at that speed.
+
+To read part of a book, choose **Chapters → Choose chapters** in the audiobook dialog and select one or more sections. They are read in book order into one M4B. The list is prepared by the same EPUB reader as the audiobook; the selected text determines the job's size and time estimate. If the EPUB changes after loading the list, load it again.
+
+The reader follows the EPUB spine and table of contents, including named anchors and clearly labeled chapter headings. Some EPUBs have incomplete or incorrect contents metadata and may expose multiple chapters as one section. It skips marked notes, navigation, images, tables and explicit late reference sections; unmarked notes may be read, and text inside tables is not read. Number-heavy sections and unmarked numeric superscripts are kept rather than silently discarded. Review the chapter list and sample the result for a particular book; extraction and pronunciation cannot be guaranteed for every EPUB.
+
+F5-TTS is available on this computer when `voice-lab/.venv-f5` and `voice-lab/f5-data` are present, and needs an NVIDIA GPU. It runs in its own persistent process using the locally cached models and reference recording; it does not send book text to a service. The Hebrew model is intended for Hebrew, and English passages may be pronounced less reliably. The first paragraph includes model loading time. Restart the local app and its voice worker after installation for the option to appear. The test setup can be recreated with `voice-lab/f5_download.py` and the F5, Phonikud, Vocos and CUDA PyTorch dependencies; Google FLEURS supplies the Voice B reference (`17355769841973090536.wav`).
+
+F5 offers Standard (16 sampling steps), Balanced (12) and Fast (8). Balanced and Fast trade quality for speed: listen to their samples and try a short chapter first. The initial speed estimate is approximate; the worker replaces it with measured book throughput. Existing jobs retain the quality they were created with.
+
+Gemini requires a Gemini API key on the voice worker: on Windows the generic credential `pdf2epub/gemini` in Windows Credential Manager (`cmdkey /generic:pdf2epub/gemini /user:key /pass:<key>`), elsewhere `GEMINI_API_KEY`. A request carries up to 7,000 letters (about 8 minutes of speech), with the book's opening, chapter titles and headings read inside the passages, so a 200-page book is about 30–40 requests. On the free tier Google allows only about 10 requests a day; the worker waits out a minute limit, and when the day's requests are used up it waits as long as Google says (or until midnight Pacific time) and continues, so a long book takes several days unless billing is on. Every passage it has made is kept in `models/gemini/cache`, so a stopped chapter does not ask again for what is done. The two designed narrators are created in the key's project on first use (their ids are kept in `models/gemini/voices.json`). With billing on, a 200-page book costs about $5 (December 2026 prices).
+
+Deepdub requires a key on the voice worker. On Windows the worker reads the generic credential `pdf2epub/deepdub` from Windows Credential Manager; on other systems set `DEEPDUB_API_KEY` in the worker's environment. `DEEPDUB_REGION=eu` selects the EU endpoint (default `us`); keys are region-specific. The app never puts the key into audiobook options. The published Deepdub voice presets are fixed for now. Account limits, credits and potential charges apply. Network timeouts are not automatically retried because an earlier request may already have incurred charges.
 
 ## How it works
 

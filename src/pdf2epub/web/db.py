@@ -149,7 +149,45 @@ _V5 = """
 ALTER TABLE jobs ADD COLUMN speed REAL;  -- audiobooks: times faster than real time the voice worker is reading it
 """
 
-MIGRATIONS = [_V1, _V2, _V3, _V4, _V5]
+# The book library (local app): books in the Google Drive folder and on the Kindle, see shelf.py.
+_V6 = """
+CREATE TABLE IF NOT EXISTS books (
+    id          TEXT PRIMARY KEY,
+    md5         TEXT NOT NULL,                 -- the book's content; how Drive and Kindle copies are matched
+    name        TEXT NOT NULL,                 -- the file name
+    title       TEXT NOT NULL DEFAULT '',
+    authors     TEXT NOT NULL DEFAULT '',
+    language    TEXT NOT NULL DEFAULT '',
+    size        INTEGER NOT NULL DEFAULT 0,
+    cover       INTEGER NOT NULL DEFAULT 0,    -- a cover thumbnail is in data/library/covers/<id>.jpg
+    drive_id    TEXT,                          -- the file in Google Drive (NULL: not there)
+    kindle_name TEXT,                          -- the file on the Kindle (NULL: not there)
+    on_kindle   INTEGER NOT NULL DEFAULT 1,    -- wanted on the Kindle
+    progress    REAL,                          -- how far it has been read in KOReader (0..1)
+    job_id      TEXT,                          -- the conversion it came from
+    added       REAL NOT NULL,
+    updated     REAL NOT NULL,
+    deleted     REAL                           -- deleted: Drive/Kindle copies still listed are removed by the next sync
+);
+CREATE INDEX IF NOT EXISTS books_md5 ON books (md5);
+CREATE TABLE IF NOT EXISTS kindle_files (
+    name  TEXT PRIMARY KEY,
+    size  INTEGER NOT NULL,
+    mtime INTEGER NOT NULL,
+    md5   TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS sync_runs (
+    id       INTEGER PRIMARY KEY AUTOINCREMENT,
+    started  REAL NOT NULL,
+    finished REAL,
+    trigger  TEXT NOT NULL DEFAULT '',
+    outcome  TEXT NOT NULL DEFAULT '',          -- ok | partial | blocked | failed
+    summary  TEXT NOT NULL DEFAULT '{}',
+    log      TEXT NOT NULL DEFAULT '[]'
+);
+"""
+
+MIGRATIONS = [_V1, _V2, _V3, _V4, _V5, _V6]
 
 _JSON_FIELDS = ("options", "summary", "report", "edits", "log", "details", "engines", "info")
 _AUDIT_FIELDS = ("ts", "user_id", "email", "ip", "country", "user_agent", "action", "target", "outcome", "details", "prev_hash")
@@ -288,7 +326,7 @@ class Database:
         cutoff = time.time() - older_than
         stale = self.query("SELECT id, attempts, pending FROM jobs WHERE status IN ('preparing','building') AND heartbeat < ?", (cutoff,))
         for row in stale:
-            speaking = row["pending"] == "speak"
+            speaking = row["pending"] in ("speak", "translate", "ocrfix", "modernize")  # these resume where they stopped
             if row["attempts"] >= (speak_attempts if speaking else max_attempts):
                 message = "Making the audiobook stopped unexpectedly." if speaking else "The conversion stopped unexpectedly."
                 self.update_job(row["id"], status="failed", pending=None, error=f"{message} Please try again.")

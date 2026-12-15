@@ -13,6 +13,7 @@ repeated attempts). Progress and recent log lines go to the job's row, where the
 from __future__ import annotations
 
 import argparse
+import hashlib
 import logging
 import os
 import socket
@@ -104,7 +105,9 @@ def run_action(settings: Settings, db: Database, library: Library, job_id: str) 
     logging.getLogger().addHandler(handler)
     quota = Quota(db, settings.limits)
     try:
-        if job.kind == "audio":
+        if action in ("translate", "ocrfix", "modernize"):
+            _run_ai(settings, library, db, job, reporter, action)
+        elif job.kind == "audio":
             _prepare_audio(settings, library, db, job, reporter)  # the voices are made elsewhere (voice.py)
         elif job.kind == "epub":
             _prepare_epub(library, db, job, reporter) if action == "prepare" else _build_epub(library, db, job, reporter, job.edits or {})
@@ -272,6 +275,52 @@ def _build_epub(library: Library, db: Database, job: Job, reporter: _Reporter, e
                   authors=", ".join(info.authors), language=info.language or "", size=library.folder_size(job.id))
 
 
+def _run_ai(settings: Settings, library: Library, db: Database, job: Job, reporter: _Reporter, task: str) -> None:
+    """Translate a book into Hebrew, correct its OCR errors or modernize its Hebrew with the AI providers the job
+    names, in order.
+    Finished paragraphs are cached in the job's folder, so trying again continues where it stopped."""
+    from ..ai import AiSettings, ProviderChain, ProviderUnavailable
+    from ..bookai import run
+
+    started = time.monotonic()
+    o = job.options
+    try:
+        chain = ProviderChain(AiSettings(settings.data_dir), list(o.get("providers") or []), task)
+    except ProviderUnavailable as exc:
+        raise JobFailed(str(exc)) from None
+    for note in chain.skipped:
+        log.warning("Skipped: %s", note)
+    log.info("Using %s", ", ".join(f"{c.label} ({c.model})" for c in chain.clients))
+    reporter.progress(task, 0, 1)
+    authors = [a.strip() for a in (o.get("author") or "").split(",") if a.strip()]
+    try:
+        data, result = run(task, library.input_path(job).read_bytes(), chain, library.dir(job.id) / f"{task}-cache.json",
+                           notes=o.get("notes", ""), title=(o.get("title") or "").strip(), authors=authors,
+                           progress=lambda done, total: reporter.progress(task, done, total))
+    except ProviderUnavailable as exc:
+        raise JobFailed(f"{exc}. The finished paragraphs are kept: press Try again later, or add another provider.") from None
+    out = library.epub_path(job)
+    out.write_bytes(data)
+    check = check_epub(out)
+    info = inspect_epub(data)
+    summary = result.as_dict()
+    if task == "translate":
+        log.info("Translated %d paragraphs; %d flagged for a look", summary["changed"], len(summary["flagged"]))
+    elif task == "modernize":
+        log.info("Modernized %d of %d paragraphs; %d flagged for a look", summary["changed"], summary["paragraphs"],
+                 len(summary["flagged"]))
+    else:
+        log.info("Corrected %d of %d paragraphs", summary["changed"], summary["paragraphs"])
+    report = {
+        "changes": [], "size": out.stat().st_size, "toc_entries": info.toc_entries, "remaining": [],
+        "seconds": round(time.monotonic() - started, 1), "ai": summary,
+        "validation": None if check is None else {"ok": check.ok, "errors": check.errors[:20], "warnings": len(check.warnings)},
+    }
+    reporter.flush(force=True)
+    db.update_job(job.id, status="done", pending=None, report=report, title=info.title or job.title,
+                  authors=", ".join(info.authors), language=info.language or "", size=library.folder_size(job.id))
+
+
 def _prepare_audio(settings: Settings, library: Library, db: Database, job: Job, reporter: _Reporter) -> None:
     """The text an audiobook reads, from a copy of the finished book; then the job waits for a voice worker."""
     reporter.progress("narrate", 0, 1)
@@ -283,6 +332,25 @@ def _prepare_audio(settings: Settings, library: Library, db: Database, job: Job,
         raise JobFailed("The book's text could not be read") from None
     if not script.chapters:
         raise JobFailed("The book has no text to read aloud")
+    if job.options.get("chapter_preview"):
+        summary = {"chapter_list": [{"index": i, "title": ch.title or (f"פרק {i + 1}" if script.language == "he" else f"Chapter {i + 1}"),
+                                     "characters": sum(len(p.text) for p in ch.paragraphs)}
+                                    for i, ch in enumerate(script.chapters)],
+                   "chapter_source": hashlib.sha256(data).hexdigest()}
+        reporter.flush(force=True)
+        db.update_job(job.id, status="review", pending=None, stage="", summary=summary, size=library.folder_size(job.id))
+        return
+    selected = job.options.get("chapters")
+    if selected is not None:
+        if not selected or any(not isinstance(i, int) or i < 0 or i >= len(script.chapters) for i in selected):
+            raise JobFailed("The selected chapters are no longer available. Reload the chapter list.")
+        chosen = []
+        for i in sorted(set(selected)):
+            ch = script.chapters[i]
+            if not ch.title:
+                ch.title = f"פרק {i + 1}" if script.language == "he" else f"Chapter {i + 1}"
+            chosen.append(ch)
+        script.chapters = chosen
     limit = settings.limits.max_audiobook_chars
     if settings.server and script.characters > limit and (db.user(job.owner_id) or {}).get("role") != "admin":
         raise JobFailed(f"The book is too long for an audiobook here ({script.characters:,} letters; the limit is {limit:,})")
@@ -306,8 +374,10 @@ def _prepare_audio(settings: Settings, library: Library, db: Database, job: Job,
 
 
 class Worker:
-    def __init__(self, settings: Settings, db: Database, library: Library, isolate: bool, name: str = ""):
+    def __init__(self, settings: Settings, db: Database, library: Library, isolate: bool, name: str = "",
+                 actions: tuple[str, ...] = ("prepare", "build")):
         self.settings = settings
+        self.actions = actions  # the AI jobs (translate, ocrfix, modernize) get their own worker, so a long one does not block conversions
         self.db = db
         self.library = library
         self.isolate = isolate  # run each job in a child process (server mode)
@@ -322,7 +392,7 @@ class Worker:
                 for job_id in self.db.requeue_stale(STALE_SECONDS):
                     log.warning("Job %s lost its worker; queued again or failed", job_id)
                 last_sweep = time.monotonic()
-            row = self.db.claim_job(self.name)
+            row = self.db.claim_job(self.name, actions=self.actions)
             if row is None:
                 self.stop.wait(1.0)
                 continue

@@ -55,7 +55,8 @@ def test_narration_splits_files_at_contents_anchors():
     body = ('<?xml version="1.0" encoding="utf-8"?>\n<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops">'
             '<head><title>x</title></head><body>'
             '<h2 id="c1">One</h2><p>The first chapter.<a epub:type="noteref" href="#n1">1</a></p>'
-            '<div><h2 id="c2">Two</h2><p>The second chapter.<sup>2</sup></p></div>'
+            '<div><h2 id="c2">Two</h2><p>The second chapter.<sup epub:type="noteref">2</sup>'
+            '<span class="Endnote-reference _idGenCharOverride-2">3</span></p></div>'
             '<aside epub:type="footnote" id="n1"><p>A footnote.</p></aside><span epub:type="pagebreak" title="7">7</span>'
             '<table><tr><td>a table</td></tr></table></body></html>')
     nav = ('<?xml version="1.0" encoding="utf-8"?>\n<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops">'
@@ -71,12 +72,63 @@ def test_narration_splits_files_at_contents_anchors():
         ("One", ["The first chapter."]), ("Two", ["The second chapter."])]
 
 
+def test_narration_preserves_superscript_and_number_heavy_prose():
+    from lxml import etree
+    from pdf2epub import narration as n
+
+    node = etree.fromstring(b'<p>Area 10<sup>2</sup> units <a href="#note">1</a>.</p>')
+    assert n._text_of(node) == "Area 102 units ."
+    chapters = [n.Chapter("Beginning", [n.Paragraph("ordinary text " * 300, "en")]),
+                n.Chapter("Results", [n.Paragraph("2020: 123 456 789. " * 150, "en")])]
+    assert [c.title for c in n._without_reference_matter(chapters)] == ["Beginning", "Results"]
+
+
+def test_narration_chapters_from_named_anchors_and_explicit_headings():
+    from test_enrich import _zip
+    from pdf2epub.enrich import EpubPackage
+    from pdf2epub.narration import _Reader
+
+    body = ('<html xmlns="http://www.w3.org/1999/xhtml"><body><a name="start"/>'
+            '<h1>Opening</h1><p>First section.</p><a name="second"/>'
+            '<h1>Chapter Two</h1><p>Second section.</p><h1>Chapter Three</h1><p>Third section.</p></body></html>')
+    nav = ('<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><body>'
+           '<nav epub:type="toc"><ol><li><a href="text.xhtml#start">Opening</a></li>'
+           '<li><a href="text.xhtml#second">Chapter Two</a></li></ol></nav></body></html>')
+    opf = ('<package xmlns="http://www.idpf.org/2007/opf" version="3.0"><metadata/><manifest>'
+           '<item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>'
+           '<item id="t" href="text.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="t"/></spine></package>')
+    pkg = EpubPackage(_zip({"OEBPS/content.opf": opf, "OEBPS/nav.xhtml": nav, "OEBPS/text.xhtml": body}))
+    assert [(c.title, [p.text for p in c.paragraphs]) for c in _Reader(pkg, "en").read()] == [
+        ("Opening", ["First section."]), ("Chapter Two", ["Second section."]), ("Chapter Three", ["Third section."])]
+
+
+def test_chapter_anchor_inside_paragraph_preserves_text_on_both_sides():
+    from test_enrich import _zip
+    body = ('<html xmlns="http://www.w3.org/1999/xhtml"><body>'
+            '<h1 id="one">First</h1><p>Before anchor. <a id="two"/>After anchor.</p></body></html>')
+    nav = ('<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><body>'
+           '<nav epub:type="toc"><ol><li><a href="text.xhtml#one">First</a></li>'
+           '<li><a href="text.xhtml#two">Second</a></li></ol></nav></body></html>')
+    opf = ('<package xmlns="http://www.idpf.org/2007/opf" version="3.0"><metadata/><manifest>'
+           '<item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>'
+           '<item id="t" href="text.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="t"/></spine></package>')
+    script = narration_script(_zip({"OEBPS/content.opf": opf, "OEBPS/nav.xhtml": nav, "OEBPS/text.xhtml": body}))
+    assert [(c.title, [p.text for p in c.paragraphs]) for c in script.chapters] == [
+        ("First", ["Before anchor."]), ("Second", ["After anchor."])]
+
+
 def test_options_are_checked():
     assert validate_options({"engine": "blue", "voice": "noa", "speed": 0.9, "quality": "smooth"}, "he-IL")["language"] == "he"
     assert validate_options({"engine": "edge", "voice": "en-US-AvaNeural", "speed": 1}, "en")["quality"] == "standard"
+    assert validate_options({"engine": "f5", "voice": "male-b"}, "he")["quality"] == "standard"
+    assert validate_options({"engine": "f5", "voice": "male-b", "quality": "fast"}, "he")["quality"] == "fast"
+    assert validate_options({"engine": "f5", "voice": "male-b", "quality": "balanced"}, "he")["quality"] == "balanced"
+    assert validate_options({"engine": "deepdub", "voice": "flavio"}, "he")["quality"] == "standard"
     for bad, lang in (({"engine": "edge", "voice": "he-IL-HilaNeural", "speed": 1}, "en"),  # a Hebrew voice for English
                       ({"engine": "blue", "voice": "noa", "speed": 3}, "he"),
                       ({"engine": "nope", "voice": "noa"}, "he"),
+                      ({"engine": "f5", "voice": "male-b"}, "en"),
+                      ({"engine": "deepdub", "voice": "flavio"}, "en"),
                       ({"engine": "blue", "voice": "noa"}, "fr")):
         try:
             validate_options(bad, lang)
@@ -135,6 +187,37 @@ def test_audiobooks_are_for_admins_by_default(tmp_path: Path):
     again = user.post(f"/api/jobs/{job_id}/audiobook", json={"engine": "blue", "voice": "noa", "speed": 0.9, "quality": "smooth"})
     assert again.status_code == 429  # one audiobook a day
     assert len(user.get("/api/jobs").json()) == 2
+
+
+def test_preview_and_selected_audiobook_chapters(tmp_path: Path):
+    site = _site(tmp_path)
+    admin = site.client("admin@example.com")
+    source = _done_book(site, admin)
+    preview = admin.post(f"/api/jobs/{source}/audiobook/chapters").json()
+    assert preview["id"] not in [j["id"] for j in admin.get("/api/jobs").json()]
+    _prepare(site, preview["id"])
+    ready = admin.get(f"/api/jobs/{preview['id']}").json()
+    assert ready["status"] == "review"
+    assert [c["title"] for c in ready["summary"]["chapter_list"]] == ["פרק א", "פרק ב"]
+    fingerprint = ready["summary"]["chapter_source"]
+    assert admin.delete(f"/api/jobs/{preview['id']}").status_code == 204
+    body = {"engine": "blue", "voice": "noa", "chapters": [1], "chapter_source": fingerprint}
+    assert admin.post(f"/api/jobs/{source}/audiobook", json={**body, "chapters": []}).status_code == 400
+    assert admin.post(f"/api/jobs/{source}/audiobook", json={**body, "chapters": [1, 1]}).status_code == 400
+    assert admin.post(f"/api/jobs/{source}/audiobook", json={**body, "chapter_source": "a" * 64}).status_code == 409
+    audio = admin.post(f"/api/jobs/{source}/audiobook", json=body).json()
+    _prepare(site, audio["id"])
+    prepared = admin.get(f"/api/jobs/{audio['id']}").json()
+    assert prepared["summary"]["chapters"] == 1
+    script = load_script(site.app.state.library.script_path(site.app.state.library.get(audio["id"])))
+    assert [c.title for c in script.chapters] == ["פרק ב"]
+    reordered = admin.post(f"/api/jobs/{source}/audiobook", json={**body, "chapters": [1, 0]}).json()
+    _prepare(site, reordered["id"])
+    script = load_script(site.app.state.library.script_path(site.app.state.library.get(reordered["id"])))
+    assert [c.title for c in script.chapters] == ["פרק א", "פרק ב"]
+    invalid = admin.post(f"/api/jobs/{source}/audiobook", json={**body, "chapters": [99]}).json()
+    _prepare(site, invalid["id"])
+    assert admin.get(f"/api/jobs/{invalid['id']}").json()["status"] == "failed"
 
 
 def test_audiobook_from_request_to_download(tmp_path: Path):
@@ -301,5 +384,29 @@ def test_notes_and_index_are_not_read():
             chapter("פרק 1", prose), chapter("פרק 2", prose), chapter("פרק 3", prose),
             chapter('DIPD "XID', "Hassan, Demographic Archaeology (1981), 196-9; 2001, 143. ", 40),  # garbled "הערות"
             chapter("מפתח השמות והעניינים", "חקלאות 105-104, 108, 109, 111 תנאי חיים 86, 87, 88 ", 40)]
-    assert [c.title for c in n._without_reference_matter(book)] == ["ציר הזמן", "פרק 1", "פרק 2", "פרק 3"]
+    assert [c.title for c in n._without_reference_matter(book)] == ["ציר הזמן", "פרק 1", "פרק 2", "פרק 3", 'DIPD "XID']
     assert [c.title for c in n._without_reference_matter([chapter("הערות", prose), *book[1:4]])][0] == "הערות"  # early: kept
+
+
+def test_genre_from_subjects_and_dialogue():
+    from pdf2epub.narration import Chapter as NChapter, Paragraph, genre_of
+
+    assert genre_of(["PSY039000"], []) == "nonfiction"
+    assert genre_of(["FIC031000"], []) == "thriller"
+    assert genre_of(["FIC019000"], []) == "fiction"
+    assert genre_of(["Fiction / Thrillers / Suspense"], []) == "thriller"
+    assert genre_of(["Non-fiction"], []) == "nonfiction"
+    assert genre_of(["ספרות יפה", "רומן"], []) == "fiction"
+    assert genre_of(["Psychology"], []) == "nonfiction"
+    talk = NChapter("1", [Paragraph("— בוא, הוא אמר." if i % 3 == 0 else "הם הלכו.", "he") for i in range(60)])
+    assert genre_of([], [talk]) == "fiction"
+    prose = NChapter("1", [Paragraph("רעיון ועוד רעיון.", "he") for _ in range(60)])
+    assert genre_of([], [prose]) == ""
+
+
+def test_script_keeps_its_genre(tmp_path):
+    from pdf2epub.narration import Script
+
+    script = Script("t", ["a"], "he", [], genre="fiction")
+    save_script(script, tmp_path / "script.json")
+    assert load_script(tmp_path / "script.json").genre == "fiction"

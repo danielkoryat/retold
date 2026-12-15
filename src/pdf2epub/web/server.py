@@ -76,11 +76,19 @@ class GuestBody(BaseModel):
     turnstile: str = Field(default="", max_length=2048)  # the Cloudflare Turnstile token, when the check is on
 
 
+class AiJobBody(BaseModel):
+    providers: list[str] = Field(min_length=1, max_length=10)
+    notes: str = Field(default="", max_length=4000)
+    title: str = Field(default="", max_length=300)
+
+
 class AudiobookBody(BaseModel):
     engine: str = Field(max_length=20)
     voice: str = Field(max_length=40)
     speed: float = 1.0
     quality: str = Field(default="", max_length=20)
+    chapters: list[int] | None = Field(default=None, max_length=10000)
+    chapter_source: str = Field(default="", max_length=64)
 
 
 def create_app(data_dir: Path | None = None, settings: Settings | None = None, start_worker: bool | None = None) -> FastAPI:
@@ -128,6 +136,10 @@ def create_app(data_dir: Path | None = None, settings: Settings | None = None, s
         worker = Worker(settings, db, library, isolate=False, name="in-process")
         threading.Thread(target=worker.run, name="pdf2epub-worker", daemon=True).start()
         app.state.worker = worker
+        if not settings.server:
+            ai_worker = Worker(settings, db, library, isolate=False, name="ai", actions=("translate", "ocrfix", "modernize"))
+            threading.Thread(target=ai_worker.run, name="pdf2epub-ai-worker", daemon=True).start()
+            app.state.ai_worker = ai_worker
 
     # -- dependencies --------------------------------------------------------------------------------------
 
@@ -218,7 +230,8 @@ def create_app(data_dir: Path | None = None, settings: Settings | None = None, s
             tesseract = False
         data: dict[str, Any] = {"mode": settings.mode, "tesseract": tesseract, "epubcheck": epubcheck_available(),
                                 "instance": app.state.instance,
-                                "can_restart": not settings.server and hasattr(app.state, "restart")}
+                                "can_restart": not settings.server and hasattr(app.state, "restart"),
+                                "library": not settings.server}
         if settings.server:
             data["guests"] = settings.allow_guests
             data["turnstile"] = settings.turnstile_site_key if settings.turnstile_secret else ""
@@ -288,7 +301,7 @@ def create_app(data_dir: Path | None = None, settings: Settings | None = None, s
 
     @app.get("/api/jobs")
     def list_jobs(user: dict = Depends(reader)) -> list[dict]:
-        return [public(j) for j in library.list(user["id"] if settings.server else None)]
+        return [public(j) for j in library.list(user["id"] if settings.server else None) if not j.options.get("chapter_preview")]
 
     @app.post("/api/jobs")
     async def create_job(
@@ -301,6 +314,7 @@ def create_app(data_dir: Path | None = None, settings: Settings | None = None, s
         ocr_lang: str = Form("", max_length=40),
         cover: bool = Form(True),
         review: bool = Form(True),
+        add_to_library: bool = Form(False),
         user: dict = Depends(auth.user),
     ) -> dict:
         name = safe_filename(file.filename or "book")
@@ -345,6 +359,8 @@ def create_app(data_dir: Path | None = None, settings: Settings | None = None, s
             raise reject(402, message, "quota")
         options = {"title": title.strip(), "author": author.strip(), "language": language.strip(),
                    "ocr": ocr, "ocr_lang": ocr_lang.strip(), "cover": cover}
+        if add_to_library and not settings.server:
+            options["add_to_library"] = True  # the book library (shelf.py) takes the EPUB once it is built
         job = library.create(user["id"], name, options, review, kind, ip=net)
         size = 0
         try:
@@ -509,6 +525,15 @@ def create_app(data_dir: Path | None = None, settings: Settings | None = None, s
             options = validate_options(body.model_dump(), source.language)
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from None
+        if body.chapters is not None:
+            if not body.chapters or any(i < 0 for i in body.chapters) or len(set(body.chapters)) != len(body.chapters):
+                raise HTTPException(400, "Choose at least one chapter, without duplicates.")
+            if body.chapter_source:
+                with library.epub_path(source).open("rb") as fh:
+                    actual = hashlib.file_digest(fh, "sha256").hexdigest()
+                if actual != body.chapter_source:
+                    raise HTTPException(409, "The book changed. Reload the chapter list and try again.")
+            options["chapters"] = sorted(body.chapters)
         workers = voice_api.online_workers(db)
         if workers and not any(options["engine"] in w["engines"] for w in workers):
             raise HTTPException(400, "Those voices can't be made here. Please choose another voice engine.")
@@ -528,13 +553,125 @@ def create_app(data_dir: Path | None = None, settings: Settings | None = None, s
         auth.audit(request, user, "job.audiobook", target=job.id, source=source.id, engine=options["engine"], voice=options["voice"])
         return public(job)
 
+    @app.post("/api/jobs/{job_id}/audiobook/chapters")
+    def prepare_audiobook_chapters(job_id: str, user: dict = Depends(writer)) -> dict:
+        """Ask the conversion worker for a chapter list without parsing an EPUB in the web process."""
+        if not audiobooks_for(user):
+            raise HTTPException(404, "Not found")
+        source = owned(job_id, user)
+        if source.kind not in ("pdf", "epub") or source.status != "done" or not library.epub_path(source).is_file():
+            raise HTTPException(409, "The book is not ready yet")
+        lang = (source.language or "").split("-")[0].lower()
+        if lang not in ("he", "en"):
+            raise HTTPException(400, "Audiobooks can be made of Hebrew and English books.")
+        if settings.server:
+            if library.waiting(user["id"]) >= limits.max_waiting_jobs:
+                raise HTTPException(429, "You already have books waiting or in progress. Please wait for them to finish.")
+            if library.storage_used(user["id"]) >= limits.max_storage_mb * CHUNK:
+                raise HTTPException(413, "Your storage is full. Delete some books to make room.")
+        for old in library.list(user["id"] if settings.server else None):
+            if old.options.get("chapter_preview") and old.status not in ACTIVE and old.created < datetime.now().timestamp() - 3600:
+                library.delete(old)
+        options = {"engine": "blue", "voice": "noa", "quality": "smooth", "speed": 1.0,
+                   "language": lang, "source": source.id, "chapter_preview": True}
+        job = library.create(user["id"], "Chapter list", options, review=False, kind="audio")
+        job.title, job.authors, job.language = source.title, source.authors, lang
+        shutil.copyfile(library.epub_path(source), library.input_path(job))
+        library.submit(job)
+        return public(job)
+
+    # -- AI translation and OCR correction (local app only; the user's own provider keys) ------------------
+
+    def ai_settings():
+        if settings.server:
+            raise HTTPException(404, "Not found")
+        from ..ai import AiSettings
+        return AiSettings(settings.data_dir)
+
+    @app.get("/api/ai/providers")
+    def ai_providers(user: dict = Depends(writer)) -> dict:
+        return {"providers": ai_settings().public()}
+
+    @app.post("/api/ai/providers")
+    async def save_ai_providers(request: Request, user: dict = Depends(writer)) -> dict:
+        store = ai_settings()
+        body = await request.json()
+        if not isinstance(body, dict):
+            raise HTTPException(400, "Expected an object of providers")
+        store.save({k: v for k, v in body.items() if isinstance(v, dict)})
+        return {"providers": store.public()}
+
+    @app.post("/api/ai/providers/{provider_id}/test")
+    def test_ai_provider(provider_id: str, task: str = "translate", user: dict = Depends(writer)) -> dict:
+        from ..ai import BY_ID, ProviderUnavailable
+        store = ai_settings()
+        if provider_id not in BY_ID or task not in ("translate", "ocrfix", "modernize"):
+            raise HTTPException(404, "No such provider")
+        try:
+            client = store.client(provider_id, task)
+            text = client.chat("Translate the user's text into Hebrew. Output only the translation.", "Good morning, my friend.", max_tokens=60)
+        except ProviderUnavailable as exc:
+            return {"ok": False, "message": str(exc)}
+        return {"ok": bool(text), "message": f"{client.label} answered: {text[:80]}", "model": client.model}
+
+    def start_ai_job(job_id: str, task: str, body: AiJobBody, request: Request, user: dict) -> dict:
+        if settings.server:
+            raise HTTPException(404, "Not found")
+        source = owned(job_id, user)
+        if source.kind not in ("pdf", "epub") or source.status != "done" or not library.epub_path(source).is_file():
+            raise HTTPException(409, "The book is not ready yet")
+        hebrew = (source.language or "").split("-")[0].lower() in ("he", "iw")
+        if task == "translate" and hebrew:
+            raise HTTPException(400, "This book is already in Hebrew")
+        if task == "ocrfix" and not hebrew:
+            raise HTTPException(400, "OCR correction is for Hebrew books")
+        if task == "modernize" and not hebrew:
+            raise HTTPException(400, "Modernizing is for Hebrew books")
+        from ..ai import BY_ID
+        providers = [p for p in body.providers if p in BY_ID]
+        if not providers:
+            raise HTTPException(400, "Choose at least one provider")
+        base = source.title or Path(source.filename).stem
+        suffix = {"translate": "(Hebrew)", "ocrfix": "(OCR fixed)", "modernize": "(modern Hebrew)"}[task]
+        options = {"operation": task, "providers": providers, "notes": body.notes.strip(), "source": source.id,
+                   "title": body.title.strip() if task == "translate" else source.title, "author": source.authors}
+        job = library.create(user["id"], f"{base} {suffix}.epub", options, review=False, kind="epub")
+        job.title = body.title.strip() or f"{base} {suffix}"
+        job.authors, job.language = source.authors, "he"
+        shutil.copyfile(library.epub_path(source), library.input_path(job))
+        job.status, job.pending = "queued", task
+        job.size = library.folder_size(job.id)
+        db.save_job(job.row())
+        auth.audit(request, user, f"job.{task}", target=job.id, source=source.id, providers=",".join(providers))
+        return public(job)
+
+    @app.post("/api/jobs/{job_id}/translate")
+    def translate_book(job_id: str, body: AiJobBody, request: Request, user: dict = Depends(writer)) -> dict:
+        return start_ai_job(job_id, "translate", body, request, user)
+
+    @app.post("/api/jobs/{job_id}/ocrfix")
+    def ocrfix_book(job_id: str, body: AiJobBody, request: Request, user: dict = Depends(writer)) -> dict:
+        return start_ai_job(job_id, "ocrfix", body, request, user)
+
+    @app.post("/api/jobs/{job_id}/modernize")
+    def modernize_book(job_id: str, body: AiJobBody, request: Request, user: dict = Depends(writer)) -> dict:
+        return start_ai_job(job_id, "modernize", body, request, user)
+
     @app.post("/api/jobs/{job_id}/retry")
     def retry_audiobook(job_id: str, request: Request, user: dict = Depends(writer)) -> dict:
         """Try a failed audiobook again as the same job, so the voice worker continues from the chapters it
-        already made (a new request would start the book over)."""
+        already made (a new request would start the book over). A failed translation or OCR correction
+        continues from its cached paragraphs the same way."""
+        job = owned(job_id, user)
+        operation = (job.options or {}).get("operation")
+        if operation in ("translate", "ocrfix", "modernize") and not settings.server:
+            if job.status != "failed":
+                raise HTTPException(409, "Only a job that failed can be tried again")
+            db.update_job(job.id, status="queued", pending=operation, worker="", error="", attempts=0)
+            auth.audit(request, user, "job.retry", target=job.id)
+            return public(library.get(job.id))
         if not audiobooks_for(user):
             raise HTTPException(404, "Not found")
-        job = owned(job_id, user)
         if job.kind != "audio" or job.status != "failed":
             raise HTTPException(409, "Only an audiobook that failed can be tried again")
         pending = "speak" if library.script_path(job).is_file() else "prepare"
@@ -594,6 +731,15 @@ def create_app(data_dir: Path | None = None, settings: Settings | None = None, s
     if settings.server:
         app.include_router(admin_api.router(settings, db, library, auth, quota))
     app.include_router(voice_api.router(settings, db, library, auth, limiter))
+    if not settings.server:
+        # The book library: Google Drive's "Kindle Books" folder kept in step with the Kindle (shelf.py).
+        from . import shelf as shelf_api
+
+        shelf = shelf_api.Shelf(settings.data_dir, db)
+        app.state.shelf = shelf
+        app.include_router(shelf_api.router(shelf, settings, library))
+        if start_worker if start_worker is not None else settings.worker_in_process:
+            shelf.start_background()
 
     @app.exception_handler(Exception)
     async def unexpected(request: Request, exc: Exception) -> JSONResponse:

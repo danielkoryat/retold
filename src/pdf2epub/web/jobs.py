@@ -43,6 +43,9 @@ STAGE_LABELS = {
     "enrich": "Enriching the EPUB",
     "narrate": "Preparing the text to read",
     "speak": "Reading aloud",
+    "translate": "Translating",
+    "ocrfix": "Correcting OCR errors",
+    "modernize": "Modernizing the Hebrew",
 }
 
 
