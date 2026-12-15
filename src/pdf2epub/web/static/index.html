@@ -91,11 +91,14 @@
     </section>
 
     <!-- Sign-in (server mode) -->
-    <section id="signin" class="hidden">
-      <div class="card signin-card">
-        <h1>Turn your PDF books into e-books</h1>
-        <p class="muted">Convert PDFs (also scanned ones) into EPUB books for Kindle and other e-readers, or improve EPUB files
-          you already have. Hebrew, English and many other languages.</p>
+    <section id="signin" class="hidden landing">
+      <div class="landing-hero">
+        <div class="landing-copy">
+        <p class="landing-kicker">Open source · Built for Hebrew and English</p>
+        <h1>Turn your PDF books into <span class="landing-accent">e-books</span></h1>
+        <p class="landing-lede">Upload a PDF, scanned or not, check its chapters, and download a clean EPUB that reads well
+          on Kindle and other e-readers. Already have an EPUB? Repair and enrich it instead.</p>
+        <div class="landing-actions">
         <a class="google-button" href="/auth/login">
           <svg viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.5 0 6.6 1.2 9.1 3.6l6.8-6.8C35.8 2.4 30.3 0 24 0 14.6 0 6.6 5.4 2.6 13.2l7.9 6.2C12.4 13.6 17.7 9.5 24 9.5z"/><path fill="#4285F4" d="M46.1 24.6c0-1.6-.1-3.1-.4-4.6H24v9h12.4c-.5 2.9-2.1 5.3-4.6 6.9l7.2 5.6c4.2-3.9 7.1-9.7 7.1-16.9z"/><path fill="#FBBC05" d="M10.5 28.6c-.5-1.4-.8-3-.8-4.6s.3-3.2.8-4.6l-7.9-6.2C1 16.5 0 20.1 0 24s1 7.5 2.6 10.8l7.9-6.2z"/><path fill="#34A853" d="M24 48c6.5 0 11.9-2.1 15.9-5.8l-7.2-5.6c-2 1.4-4.7 2.3-8.7 2.3-6.3 0-11.6-4.1-13.5-9.8l-7.9 6.2C6.6 42.6 14.6 48 24 48z"/></svg>
           <span>Sign in with Google</span>
@@ -107,10 +110,93 @@
           <p class="muted small">Guests can convert a few books a month. Sign in with Google for more pages and to keep
             your books on any device.</p>
         </div>
+        </div>
         <p id="signin-msg" class="error hidden" role="alert"></p>
         <p class="muted small">By signing in you agree to the <a href="/terms">terms</a> and confirm that you have the
           right to convert the files you upload. Your books are private to your account
           (<a href="/privacy">privacy policy</a>).</p>
+        </div>
+
+        <!-- A scanned PDF page turning into a page on an e-reader (decoration only) -->
+        <div class="landing-visual" aria-hidden="true">
+          <div class="mock-pdf">
+            <span class="mock-tag">PDF</span>
+            <span class="mock-runhead"></span>
+            <span class="mock-lines"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>
+            <span class="mock-pageno">17</span>
+          </div>
+          <span class="mock-arrow"><svg class="icon" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg></span>
+          <div class="mock-reader">
+            <span class="mock-tag epub">EPUB</span>
+            <div class="mock-screen">
+              <span class="mock-chapter" lang="he" dir="rtl">פרק ראשון</span>
+              <span class="mock-lines" dir="rtl"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>
+              <span class="mock-progress"><span></span></span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <section class="landing-section" aria-labelledby="landing-how">
+        <h2 id="landing-how">How it works</h2>
+        <ol class="landing-steps">
+          <li>
+            <h3>Upload a PDF or EPUB</h3>
+            <p>A born-digital or scanned PDF, or an EPUB you already have.</p>
+          </li>
+          <li>
+            <h3>Review the chapters</h3>
+            <p>Rename, merge or split chapters and fix the title, author and cover before the book is built.</p>
+          </li>
+          <li>
+            <h3>Download your e-book</h3>
+            <p>A clean EPUB 3 that reads well on Kindle and other e-readers.</p>
+          </li>
+        </ol>
+      </section>
+
+      <section class="landing-section" aria-labelledby="landing-features">
+        <h2 id="landing-features">Made for real books</h2>
+        <ul class="landing-features">
+          <li>
+            <span class="feature-icon"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8V5a2 2 0 0 1 2-2h3M16 3h3a2 2 0 0 1 2 2v3M21 16v3a2 2 0 0 1-2 2h-3M8 21H5a2 2 0 0 1-2-2v-3"/><path d="M7 12h10"/></svg></span>
+            <h3>Scanned books too</h3>
+            <p>Scanned pages are found automatically and read with OCR, even when a scanner app left a poor text layer.</p>
+          </li>
+          <li>
+            <span class="feature-icon"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 6H9M21 12H11M21 18H9"/><path d="M7 12H3m0 0 2.5-2.5M3 12l2.5 2.5"/></svg></span>
+            <h3>Hebrew, right to left</h3>
+            <p>Correct text order, right-to-left page turns on Kindle, and mixed Hebrew and English paragraphs. English and
+              many other languages work too.</p>
+          </li>
+          <li>
+            <span class="feature-icon"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6h12M13 12h8M13 18h8"/><path d="M4 6h1M8 12h1M8 18h1"/></svg></span>
+            <h3>Real chapters</h3>
+            <p>Taken from the PDF's bookmarks or its printed contents page, with a nested table of contents.</p>
+          </li>
+          <li>
+            <span class="feature-icon"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5 13.9 8l4.6 1.9-4.6 1.9L12 16.4l-1.9-4.6L5.5 9.9 10.1 8Z"/><path d="M18.5 15.5 19.3 17.7 21.5 18.5 19.3 19.3 18.5 21.5 17.7 19.3 15.5 18.5 17.7 17.7Z"/></svg></span>
+            <h3>Clean pages</h3>
+            <p>Page numbers, running headers and watermarks removed, split paragraphs joined, footnotes as pop-ups.</p>
+          </li>
+          <li>
+            <span class="feature-icon"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19V5.5A2.5 2.5 0 0 1 6.5 3H20v15H6.5A2.5 2.5 0 0 0 4 20.5 2.5 2.5 0 0 0 6.5 23H20v-5"/><path d="m9 10 2 2 4-4"/></svg></span>
+            <h3>Better EPUBs</h3>
+            <p>Add what an EPUB lacks: language and right-to-left settings, a contents page, a cover, an EPUB 3 upgrade. Its
+              own text and styling stay as they are.</p>
+          </li>
+          <li>
+            <span class="feature-icon"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 4.5 6v5.5c0 4.6 3.2 8.4 7.5 9.5 4.3-1.1 7.5-4.9 7.5-9.5V6Z"/><path d="m9.5 11.5 1.8 1.8 3.4-3.6"/></svg></span>
+            <h3>Private and open source</h3>
+            <p>Your books are private to your account. The code is open source (AGPL-3.0), so anyone can check how it works.</p>
+          </li>
+        </ul>
+      </section>
+
+      <div class="landing-cta">
+        <p><strong>Have a PDF that deserves to be a real book?</strong> <span class="muted">Sign in to convert your first
+          book.</span></p>
+        <a class="btn primary" href="/auth/login">Sign in with Google</a>
       </div>
     </section>
 

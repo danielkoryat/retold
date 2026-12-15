@@ -1,3 +1,29 @@
+/* Rubik (SIL Open Font License, fonts/OFL.txt), served from this site so every visitor gets the same type. */
+@font-face {
+  font-family: Rubik;
+  font-style: normal;
+  font-weight: 400 700;
+  font-display: swap;
+  src: url(fonts/rubik-hebrew.woff2) format("woff2");
+  unicode-range: U+0307-0308, U+0590-05FF, U+200C-2010, U+20AA, U+25CC, U+FB1D-FB4F;
+}
+@font-face {
+  font-family: Rubik;
+  font-style: normal;
+  font-weight: 400 700;
+  font-display: swap;
+  src: url(fonts/rubik-latin-ext.woff2) format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+@font-face {
+  font-family: Rubik;
+  font-style: normal;
+  font-weight: 400 700;
+  font-display: swap;
+  src: url(fonts/rubik-latin.woff2) format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
 /* "Quiet shelf": a cool paper-grey ground, ink text, one cobalt accent; amber only for reading progress and the
    Kindle. Light and dark follow the system. */
 :root {
@@ -513,3 +539,119 @@ a.brand { color: inherit; text-decoration: none; }
 .ai-provider label { display: inline; margin: 0; }
 .ai-provider-setup { border: 1px solid var(--border, #ddd); border-radius: 10px; padding: 8px 12px; margin: 0 0 10px; }
 .ai-provider-setup legend { font-weight: 600; padding: 0 4px; }
+
+/* Signed-out landing page (server mode): hero with the sign-in buttons, how it works, what it handles */
+.landing { --paper: #fbfaf6; --paper-ink: #c9c4b6; --eink: #f4f2ec; --eink-ink: #b9b5aa; --bezel: #1d222b; }
+@media (prefers-color-scheme: dark) { .landing { --paper: #e9e6dd; --paper-ink: #b3ad9f; --eink: #dcd9d0; --eink-ink: #a29d91; --bezel: #07090c; } }
+.landing-hero { display: grid; grid-template-columns: minmax(0, 1.08fr) minmax(0, .92fr); gap: 56px; align-items: center; padding: 24px 0 72px; }
+.landing-copy { display: flex; flex-direction: column; align-items: flex-start; min-width: 0; }
+.landing-kicker { display: inline-flex; align-items: center; gap: 8px; margin: 0 0 20px; padding: 6px 14px 6px 10px; border-radius: 999px;
+  background: var(--accent-soft); color: var(--accent); font-size: 13px; font-weight: 600; }
+.landing-kicker::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+.landing h1 { font-size: clamp(36px, 5.2vw, 58px); line-height: 1.04; font-weight: 700; letter-spacing: -.03em; text-wrap: balance; }
+.landing-accent { color: var(--accent); }
+.landing-lede { margin: 20px 0 32px; max-width: 34em; font-size: 18px; line-height: 1.6; color: var(--text-2); text-wrap: pretty; }
+.landing-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.landing .google-button { margin: 0; height: 52px; padding: 0 22px 0 6px; gap: 14px; border-radius: 12px; font-size: 16px;
+  background: var(--accent); border-color: var(--accent); color: var(--accent-text); transition: background .12s, border-color .12s; }
+.landing .google-button:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
+.landing .google-button svg { width: 40px; height: 40px; padding: 10px; border-radius: 8px; background: #fff; }
+.landing .guest-box { display: contents; } /* its button sits beside Google's; .hidden still hides it all */
+.landing .guest-box .or { display: none; }
+.landing #guest-start { height: 52px; padding: 0 22px; border-radius: 12px; font-size: 16px; background: var(--surface); border-color: var(--border); }
+.landing #guest-start:hover:not(:disabled) { background: var(--surface-2); border-color: var(--accent-line); }
+.landing .turnstile { flex-basis: 100%; justify-content: flex-start; margin-top: 4px; }
+.landing .guest-box p { flex-basis: 100%; max-width: 40em; margin: 6px 0 0; }
+.landing-copy > .small { margin: 10px 0 0; max-width: 40em; }
+.landing-copy .small { font-size: 13px; line-height: 1.55; }
+.landing-copy .small a { color: var(--muted); }
+.landing-copy .small a:hover { color: var(--text); }
+.landing #signin-msg { margin: 16px 0 0; }
+
+/* The picture: a scanned PDF page, an arrow, and the same page on an e-reader */
+.landing-visual { position: relative; height: 440px; }
+.landing-visual::before { content: ""; position: absolute; inset: 0; background: radial-gradient(closest-side at 58% 50%, var(--accent-soft), transparent); }
+.mock-pdf, .mock-reader { position: absolute; display: flex; flex-direction: column; }
+.mock-pdf { inset-inline-start: 2%; top: 40px; width: 52%; aspect-ratio: 3 / 4; padding: 26px 24px 18px; border-radius: 6px; rotate: -5deg;
+  background: linear-gradient(100deg, rgba(0, 0, 0, .035), transparent 18%), var(--paper); box-shadow: var(--shadow-cover); }
+.mock-runhead { display: block; height: 5px; width: 46%; margin: 0 auto 18px; border-radius: 3px; background: var(--paper-ink); opacity: .7; }
+.mock-lines { display: flex; flex-direction: column; gap: 9px; }
+.mock-lines i { display: block; height: 6px; border-radius: 3px; background: var(--paper-ink); }
+.mock-pdf .mock-lines i:nth-child(3n) { width: 94%; }
+.mock-pdf .mock-lines i:nth-child(4n+1) { width: 97%; margin-inline-start: 2%; }
+.mock-pdf .mock-lines i:nth-child(6) { width: 58%; margin-bottom: 8px; }
+.mock-pdf .mock-lines i:last-child { width: 70%; }
+.mock-pageno { margin-top: auto; align-self: center; font: 600 11px/1 Georgia, serif; color: var(--paper-ink); }
+.mock-tag { position: absolute; top: -12px; inset-inline-start: 16px; padding: 4px 10px; border-radius: 999px; font-size: 11px; font-weight: 700;
+  letter-spacing: .08em; background: var(--text); color: var(--surface); }
+.mock-tag.epub { inset-inline-start: auto; inset-inline-end: 18px; background: var(--accent); color: var(--accent-text); }
+.mock-reader { inset-inline-end: 2%; top: 64px; width: 50%; aspect-ratio: 5 / 7; padding: 14px 14px 30px; border-radius: 22px;
+  background: var(--bezel); box-shadow: var(--shadow-lift); rotate: 3deg; }
+.mock-screen { position: relative; flex: 1; display: flex; flex-direction: column; padding: 34px 20px 16px; border-radius: 6px; background: var(--eink); }
+.mock-chapter { align-self: center; margin-bottom: 16px; font: 700 20px/1.2 Georgia, "Noto Serif Hebrew", "Times New Roman", serif; color: #2a2b2e; }
+.mock-screen .mock-lines { gap: 10px; }
+.mock-screen .mock-lines i { background: var(--eink-ink); }
+.mock-screen .mock-lines i:first-child { width: 88%; }
+.mock-screen .mock-lines i:nth-child(5) { width: 64%; margin-bottom: 8px; }
+.mock-screen .mock-lines i:nth-child(6) { width: 92%; }
+.mock-screen .mock-lines i:last-child { width: 45%; }
+.mock-progress { margin-top: auto; height: 3px; border-radius: 2px; background: var(--eink-ink); opacity: .7; overflow: hidden; }
+.mock-progress span { display: block; height: 100%; width: 18%; background: #2a2b2e; margin-inline-start: auto; }
+.mock-arrow { position: absolute; z-index: 1; top: 47%; inset-inline-start: 44%; width: 52px; height: 52px; border-radius: 50%;
+  display: flex; align-items: center; justify-content: center; background: var(--accent); color: var(--accent-text);
+  box-shadow: 0 0 0 6px var(--bg), var(--shadow-lift); }
+.mock-arrow .icon { width: 24px; height: 24px; stroke-width: 2.4; }
+.mock-arrow:dir(rtl) .icon { scale: -1 1; }
+
+/* How it works, what it handles */
+.landing-section { padding: 8px 0 64px; }
+.landing-section h2 { font-size: 30px; line-height: 1.15; font-weight: 700; letter-spacing: -.02em; margin-bottom: 24px; }
+.landing-section h3 { font-size: 17px; line-height: 1.3; font-weight: 600; margin-bottom: 6px; }
+.landing-section p { margin: 0; color: var(--muted); line-height: 1.55; }
+.landing-steps, .landing-features { list-style: none; margin: 0; padding: 0; display: grid; gap: 16px; }
+.landing-steps { grid-template-columns: repeat(3, minmax(0, 1fr)); counter-reset: step; }
+.landing-steps li { counter-increment: step; position: relative; padding: 24px; border-radius: var(--radius);
+  background: var(--surface); border: 1px solid var(--border); box-shadow: var(--shadow); }
+.landing-steps li::before { content: counter(step); display: flex; align-items: center; justify-content: center; width: 36px; height: 36px;
+  margin-bottom: 16px; border-radius: 10px; background: var(--accent); color: var(--accent-text); font-weight: 700; font-size: 16px; }
+.landing-features { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.landing-features li { padding: 22px 24px 24px; border-radius: var(--radius); background: var(--surface); border: 1px solid var(--border); box-shadow: var(--shadow); }
+.feature-icon { display: flex; align-items: center; justify-content: center; width: 44px; height: 44px; margin-bottom: 14px;
+  border-radius: 12px; background: var(--accent-soft); color: var(--accent); }
+.feature-icon .icon { width: 22px; height: 22px; }
+.landing-cta { display: flex; align-items: center; justify-content: space-between; gap: 16px 24px; flex-wrap: wrap; padding: 24px 28px;
+  border-radius: 20px; background: var(--surface); border: 1px solid var(--accent-line); }
+.landing-cta p { margin: 0; font-size: 16px; }
+.landing-cta .btn { height: 48px; padding: 0 22px; border-radius: 12px; font-size: 15px; }
+
+@media (max-width: 960px) {
+  .landing-hero { grid-template-columns: minmax(0, 1fr); gap: 40px; padding: 8px 0 56px; }
+  .landing-visual { width: min(100%, 520px); height: 400px; justify-self: center; }
+  .landing-steps, .landing-features { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .landing-steps li:last-child { grid-column: 1 / -1; }
+}
+@media (max-width: 600px) {
+  .landing-kicker { font-size: 12px; margin-bottom: 16px; }
+  .landing-lede { font-size: 16px; margin: 16px 0 24px; }
+  .landing-actions { align-self: stretch; }
+  .landing .google-button, .landing #guest-start { flex: 1 1 100%; justify-content: center; }
+  .landing .google-button { padding-inline-end: 52px; } /* keeps the label centred next to the logo */
+  .landing-visual { height: 300px; }
+  .mock-pdf { padding: 18px 16px 12px; }
+  .mock-lines { gap: 7px; }
+  .mock-lines i { height: 5px; }
+  .mock-screen { padding: 28px 12px 12px; }
+  .mock-chapter { font-size: 15px; margin-bottom: 12px; }
+  .mock-arrow { width: 44px; height: 44px; }
+  .landing-section { padding-bottom: 48px; }
+  .landing-section h2 { font-size: 24px; margin-bottom: 18px; }
+  .landing-steps, .landing-features { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  .landing-steps li, .landing-features li { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 14px; padding: 18px; }
+  .landing-steps li::before, .feature-icon { grid-row: span 2; width: 36px; height: 36px; margin: 0; border-radius: 10px; }
+  .landing-steps li::before { font-size: 15px; }
+  .feature-icon .icon { width: 20px; height: 20px; }
+  .landing-section h3 { font-size: 16px; margin-bottom: 4px; align-self: center; }
+  .landing-section p { font-size: 14px; }
+  .landing-cta { padding: 20px; }
+  .landing-cta .btn { flex: 1 1 100%; }
+}
