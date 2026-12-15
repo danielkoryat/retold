@@ -3,7 +3,12 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>PDF to EPUB</title>
+  <title>PDF to EPUB: turn PDF books into e-books</title>
+  <meta name="description" content="Convert PDF books, scanned or born-digital, into clean EPUB e-books for Kindle and other e-readers. Built for Hebrew and English, free and open source.">
+  <meta name="theme-color" content="#2f54eb">
+  <meta property="og:title" content="PDF to EPUB: turn PDF books into e-books">
+  <meta property="og:description" content="Convert PDF books, scanned or born-digital, into clean EPUB e-books. Built for Hebrew and English, free and open source.">
+  <meta property="og:type" content="website">
   <link rel="stylesheet" href="/static/style.css">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='6' y='3' width='20' height='26' rx='3' fill='%233b6ef5'/%3E%3Cpath d='M11 10h10M11 15h10M11 20h6' stroke='white' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E">
 </head>
@@ -16,6 +21,9 @@
         </span>
         <span>PDF to EPUB</span>
       </div>
+      <nav class="lp-nav" aria-label="Page sections">
+        <a href="#how">How it works</a><a href="#features">Features</a><a href="#ai-tools">AI tools</a><a href="#faq">Questions</a>
+      </nav>
       <!-- Local app: the book library (Google Drive + Kindle) and the conversions -->
       <nav id="main-tabs" class="segmented hidden" aria-label="Main">
         <button type="button" data-view="library">Library</button>
@@ -35,6 +43,7 @@
           <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v9"/><path d="M6.3 6.3a8 8 0 1 0 11.4 0"/></svg>
         </button>
         <span id="restart-status" role="status" aria-live="polite"></span>
+        <a class="btn primary lp-nav-signin" href="/auth/login">Sign in</a>
       </div>
     </div>
   </header>
@@ -90,56 +99,84 @@
       </section>
     </section>
 
-    <!-- Sign-in (server mode) -->
+    <!-- Sign-in (server mode): the landing page -->
     <section id="signin" class="hidden landing">
-      <div class="landing-hero">
-        <div class="landing-copy">
-        <p class="landing-kicker">Open source · Built for Hebrew and English</p>
-        <h1>Turn your PDF books into <span class="landing-accent">e-books</span></h1>
-        <p class="landing-lede">Upload a PDF, scanned or not, check its chapters, and download a clean EPUB that reads well
-          on Kindle and other e-readers. Already have an EPUB? Repair and enrich it instead.</p>
-        <div class="landing-actions">
-        <a class="google-button" href="/auth/login">
-          <svg viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.5 0 6.6 1.2 9.1 3.6l6.8-6.8C35.8 2.4 30.3 0 24 0 14.6 0 6.6 5.4 2.6 13.2l7.9 6.2C12.4 13.6 17.7 9.5 24 9.5z"/><path fill="#4285F4" d="M46.1 24.6c0-1.6-.1-3.1-.4-4.6H24v9h12.4c-.5 2.9-2.1 5.3-4.6 6.9l7.2 5.6c4.2-3.9 7.1-9.7 7.1-16.9z"/><path fill="#FBBC05" d="M10.5 28.6c-.5-1.4-.8-3-.8-4.6s.3-3.2.8-4.6l-7.9-6.2C1 16.5 0 20.1 0 24s1 7.5 2.6 10.8l7.9-6.2z"/><path fill="#34A853" d="M24 48c6.5 0 11.9-2.1 15.9-5.8l-7.2-5.6c-2 1.4-4.7 2.3-8.7 2.3-6.3 0-11.6-4.1-13.5-9.8l-7.9 6.2C6.6 42.6 14.6 48 24 48z"/></svg>
-          <span>Sign in with Google</span>
-        </a>
-        <div id="guest-box" class="guest-box hidden">
-          <div class="or"><span>or</span></div>
-          <button type="button" id="guest-start" class="ghost">Try it without signing in</button>
-          <div id="turnstile-box" class="turnstile"></div>
-          <p class="muted small">Guests can convert a few books a month. Sign in with Google for more pages and to keep
-            your books on any device.</p>
-        </div>
-        </div>
-        <p id="signin-msg" class="error hidden" role="alert"></p>
-        <p class="muted small">By signing in you agree to the <a href="/terms">terms</a> and confirm that you have the
-          right to convert the files you upload. Your books are private to your account
-          (<a href="/privacy">privacy policy</a>).</p>
-        </div>
-
-        <!-- A scanned PDF page turning into a page on an e-reader (decoration only) -->
-        <div class="landing-visual" aria-hidden="true">
-          <div class="mock-pdf">
-            <span class="mock-tag">PDF</span>
-            <span class="mock-runhead"></span>
-            <span class="mock-lines"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>
-            <span class="mock-pageno">17</span>
-          </div>
-          <span class="mock-arrow"><svg class="icon" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg></span>
-          <div class="mock-reader">
-            <span class="mock-tag epub">EPUB</span>
-            <div class="mock-screen">
-              <span class="mock-chapter" lang="he" dir="rtl">פרק ראשון</span>
-              <span class="mock-lines" dir="rtl"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>
-              <span class="mock-progress"><span></span></span>
+      <div class="lp-hero">
+        <div class="lp-wrap lp-hero-grid">
+          <div class="lp-copy">
+            <p class="lp-kicker"><span class="lp-pulse" aria-hidden="true"></span>Free and open source · Hebrew and English</p>
+            <h1>Turn your PDF books into <span class="lp-grad">real e-books</span></h1>
+            <p class="lp-lede">Upload a PDF, born-digital or scanned. It finds the chapters, cleans up the pages and builds an
+              EPUB that reads well on Kindle and other e-readers, with Hebrew right to left.</p>
+            <div class="lp-actions">
+              <a class="google-button" href="/auth/login">
+                <svg viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.5 0 6.6 1.2 9.1 3.6l6.8-6.8C35.8 2.4 30.3 0 24 0 14.6 0 6.6 5.4 2.6 13.2l7.9 6.2C12.4 13.6 17.7 9.5 24 9.5z"/><path fill="#4285F4" d="M46.1 24.6c0-1.6-.1-3.1-.4-4.6H24v9h12.4c-.5 2.9-2.1 5.3-4.6 6.9l7.2 5.6c4.2-3.9 7.1-9.7 7.1-16.9z"/><path fill="#FBBC05" d="M10.5 28.6c-.5-1.4-.8-3-.8-4.6s.3-3.2.8-4.6l-7.9-6.2C1 16.5 0 20.1 0 24s1 7.5 2.6 10.8l7.9-6.2z"/><path fill="#34A853" d="M24 48c6.5 0 11.9-2.1 15.9-5.8l-7.2-5.6c-2 1.4-4.7 2.3-8.7 2.3-6.3 0-11.6-4.1-13.5-9.8l-7.9 6.2C6.6 42.6 14.6 48 24 48z"/></svg>
+                <span>Sign in with Google</span>
+              </a>
+              <div id="guest-box" class="guest-box hidden">
+                <div class="or"><span>or</span></div>
+                <button type="button" id="guest-start" class="ghost">Try it without signing in</button>
+                <div id="turnstile-box" class="turnstile"></div>
+                <p class="muted small">Guests can convert a few books a month. Sign in with Google for more pages and to keep
+                  your books on any device.</p>
+              </div>
             </div>
+            <p id="signin-msg" class="error hidden" role="alert"></p>
+            <ul class="lp-assure">
+              <li><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 5 5L20 7"/></svg>Free to use</li>
+              <li><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 5 5L20 7"/></svg>Nothing to install</li>
+              <li><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 5 5L20 7"/></svg>Your books stay private</li>
+            </ul>
+            <p class="muted small lp-legal">By signing in you agree to the <a href="/terms">terms</a> and confirm that you have the
+              right to convert the files you upload (<a href="/privacy">privacy policy</a>).</p>
+          </div>
+
+          <!-- A scanned Hebrew page (Genesis 1, public domain) becoming a page on an e-reader. Decoration only. -->
+          <div class="lp-visual" aria-hidden="true">
+            <div class="lp-scan" lang="he" dir="rtl">
+              <span class="lp-file"><b>PDF</b>scanned</span>
+              <div class="lp-scan-head"><span>בראשית</span><span>א</span></div>
+              <p><sup>א</sup>בראשית ברא אלהים את השמים ואת הארץ. <sup>ב</sup>והארץ היתה תהו ובהו וחשך על פני תהום ורוח אלהים
+                מרחפת על פני המים. <sup>ג</sup>ויאמר אלהים יהי אור ויהי אור. <sup>ד</sup>וירא אלהים את האור כי טוב ויבדל
+                אלהים בין האור ובין החשך. <sup>ה</sup>ויקרא אלהים לאור יום ולחשך קרא לילה ויהי ערב ויהי בקר יום אחד.
+                <sup>ו</sup>ויאמר אלהים יהי רקיע בתוך המים ויהי מבדיל בין מים למים. <sup>ז</sup>ויעש אלהים את הרקיע ויבדל בין
+                המים אשר מתחת לרקיע ובין המים אשר מעל לרקיע ויהי כן. <sup>ח</sup>ויקרא אלהים לרקיע שמים ויהי ערב ויהי בקר
+                יום שני.</p>
+              <span class="lp-scan-no">3</span>
+              <span class="lp-scanline"></span>
+            </div>
+            <span class="lp-flow"><svg class="icon" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg></span>
+            <div class="lp-reader">
+              <div class="lp-screen" lang="he" dir="rtl">
+                <span class="lp-chapter-no">פרק א</span>
+                <span class="lp-chapter">בראשית</span>
+                <p>בראשית ברא אלהים את השמים ואת הארץ.</p>
+                <p>והארץ היתה תהו ובהו וחשך על פני תהום ורוח אלהים מרחפת על פני המים.</p>
+                <p>ויאמר אלהים יהי אור ויהי אור.</p>
+                <p>וירא אלהים את האור כי טוב ויבדל אלהים בין האור ובין החשך.</p>
+                <p>ויקרא אלהים לאור יום ולחשך קרא לילה, ויהי ערב ויהי בקר יום אחד.</p>
+                <span class="lp-screen-foot"><span>2%</span><span class="lp-screen-bar"><i></i></span></span>
+              </div>
+            </div>
+            <span class="lp-badge lp-badge-a"><svg class="icon" viewBox="0 0 24 24"><path d="M4 6h16M4 12h10M4 18h13"/></svg>Chapters found</span>
+            <span class="lp-badge lp-badge-b"><svg class="icon" viewBox="0 0 24 24"><path d="m5 12 5 5L20 7"/></svg>EPUBCheck: valid</span>
           </div>
         </div>
       </div>
 
-      <section class="landing-section" aria-labelledby="landing-how">
-        <h2 id="landing-how">How it works</h2>
-        <ol class="landing-steps">
+      <div class="lp-wrap">
+        <ul class="lp-facts">
+          <li><strong>EPUB 3</strong><span>Checked with EPUBCheck</span></li>
+          <li><strong>Hebrew, RTL</strong><span>Right-to-left text and page turns</span></li>
+          <li><strong>Scanned PDFs</strong><span>Read with OCR</span></li>
+          <li><strong>Open source</strong><span>AGPL-3.0 on GitHub</span></li>
+        </ul>
+      </div>
+
+      <section class="lp-section lp-wrap" id="how" aria-labelledby="landing-how">
+        <p class="lp-eyebrow">How it works</p>
+        <h2 id="landing-how">Three steps from PDF to e-reader</h2>
+        <ol class="lp-steps">
           <li>
             <h3>Upload a PDF or EPUB</h3>
             <p>A born-digital or scanned PDF, or an EPUB you already have.</p>
@@ -150,77 +187,142 @@
           </li>
           <li>
             <h3>Download your e-book</h3>
-            <p>A clean EPUB 3 that reads well on Kindle and other e-readers.</p>
+            <p>A clean EPUB 3, ready for Send to Kindle or any other e-reader.</p>
           </li>
         </ol>
       </section>
 
-      <section class="landing-section" aria-labelledby="landing-features">
+      <section class="lp-section lp-wrap" id="features" aria-labelledby="landing-features">
+        <p class="lp-eyebrow">Features</p>
         <h2 id="landing-features">Made for real books</h2>
-        <ul class="landing-features">
-          <li>
-            <span class="feature-icon"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8V5a2 2 0 0 1 2-2h3M16 3h3a2 2 0 0 1 2 2v3M21 16v3a2 2 0 0 1-2 2h-3M8 21H5a2 2 0 0 1-2-2v-3"/><path d="M7 12h10"/></svg></span>
-            <h3>Scanned books too</h3>
-            <p>Scanned pages are found automatically and read with OCR, even when a scanner app left a poor text layer.</p>
-          </li>
-          <li>
-            <span class="feature-icon"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 6H9M21 12H11M21 18H9"/><path d="M7 12H3m0 0 2.5-2.5M3 12l2.5 2.5"/></svg></span>
-            <h3>Hebrew, right to left</h3>
-            <p>Correct text order, right-to-left page turns on Kindle, and mixed Hebrew and English paragraphs. English and
-              many other languages work too.</p>
-          </li>
-          <li>
-            <span class="feature-icon"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6h12M13 12h8M13 18h8"/><path d="M4 6h1M8 12h1M8 18h1"/></svg></span>
+        <div class="lp-bento">
+          <article class="lp-tile lp-tile-wide">
+            <div class="lp-tile-text">
+              <span class="feature-icon"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2"/><path d="M7 12h10"/></svg></span>
+              <h3>Scanned books too</h3>
+              <p>Scanned pages are found automatically and read with OCR, even when a scanner app left a poor text layer.</p>
+            </div>
+            <div class="lp-ocr" aria-hidden="true" lang="he" dir="rtl">
+              <span>ויאמר</span><span>אלהים</span><span>יהי</span><span class="hit">אור</span><span>ויהי</span><span>אור</span>
+            </div>
+          </article>
+          <article class="lp-tile">
+            <span class="feature-icon"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg></span>
             <h3>Real chapters</h3>
             <p>Taken from the PDF's bookmarks or its printed contents page, with a nested table of contents.</p>
-          </li>
-          <li>
-            <span class="feature-icon"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5 13.9 8l4.6 1.9-4.6 1.9L12 16.4l-1.9-4.6L5.5 9.9 10.1 8Z"/><path d="M18.5 15.5 19.3 17.7 21.5 18.5 19.3 19.3 18.5 21.5 17.7 19.3 15.5 18.5 17.7 17.7Z"/></svg></span>
+            <ol class="lp-toc" aria-hidden="true"><li>Part One</li><li class="sub">1. The Beginning</li><li class="sub">2. The Garden</li><li>Part Two</li></ol>
+          </article>
+          <article class="lp-tile">
+            <span class="feature-icon"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 6H9M21 12H3M21 18H9"/><path d="m6 9-3 3 3 3"/></svg></span>
+            <h3>Hebrew, right to left</h3>
+            <p>Correct text order, right-to-left page turns on Kindle, and Hebrew and English mixed in one paragraph.</p>
+          </article>
+          <article class="lp-tile">
+            <span class="feature-icon"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 1.9 5.8H20l-5 3.6 1.9 5.8-4.9-3.6-4.9 3.6L9 12.4 4 8.8h6.1Z"/></svg></span>
             <h3>Clean pages</h3>
             <p>Page numbers, running headers and watermarks removed, split paragraphs joined, footnotes as pop-ups.</p>
-          </li>
-          <li>
-            <span class="feature-icon"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19V5.5A2.5 2.5 0 0 1 6.5 3H20v15H6.5A2.5 2.5 0 0 0 4 20.5 2.5 2.5 0 0 0 6.5 23H20v-5"/><path d="m9 10 2 2 4-4"/></svg></span>
+          </article>
+          <article class="lp-tile">
+            <span class="feature-icon"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h9l4 4v14H6Z"/><path d="m9 14 2 2 4-4"/></svg></span>
             <h3>Better EPUBs</h3>
-            <p>Add what an EPUB lacks: language and right-to-left settings, a contents page, a cover, an EPUB 3 upgrade. Its
-              own text and styling stay as they are.</p>
-          </li>
-          <li>
-            <span class="feature-icon"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 4.5 6v5.5c0 4.6 3.2 8.4 7.5 9.5 4.3-1.1 7.5-4.9 7.5-9.5V6Z"/><path d="m9.5 11.5 1.8 1.8 3.4-3.6"/></svg></span>
-            <h3>Private and open source</h3>
-            <p>Your books are private to your account. The code is open source (AGPL-3.0), so anyone can check how it works.</p>
-          </li>
-        </ul>
+            <p>Add what an EPUB lacks: language and right-to-left settings, a contents page, a cover, an EPUB 3 upgrade.</p>
+          </article>
+          <article class="lp-tile lp-tile-row">
+            <span class="feature-icon"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 4 6v6c0 4.5 3.4 8.3 8 9 4.6-.7 8-4.5 8-9V6Z"/><path d="m9 12 2 2 4-4"/></svg></span>
+            <div>
+              <h3>Private and open source</h3>
+              <p>Your books are private to your account, and this site never uses them to train AI. The code is open, so anyone can check how it works.</p>
+            </div>
+            <a class="btn lp-source" href="https://github.com/danielkoryat/pdf2epub" rel="noopener" target="_blank">
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 19c-4.3 1.4-4.3-2.5-6-3m12 5v-3.5c0-1 .1-1.4-.5-2 2.8-.3 5.5-1.4 5.5-6a4.6 4.6 0 0 0-1.3-3.2 4.2 4.2 0 0 0-.1-3.2s-1.1-.3-3.5 1.3a12 12 0 0 0-6.2 0C6.5 2.8 5.4 3.1 5.4 3.1a4.2 4.2 0 0 0-.1 3.2A4.6 4.6 0 0 0 4 9.5c0 4.6 2.7 5.7 5.5 6-.6.6-.6 1.2-.5 2V21"/></svg>
+              View the source</a>
+          </article>
+        </div>
       </section>
 
-      <section class="landing-section" aria-labelledby="landing-ai">
-        <h2 id="landing-ai">AI tools, with your own free key</h2>
-        <p class="landing-lead">Sign in and add a free API key from Google AI Studio (or Cohere, NVIDIA, Mistral or
-          OpenRouter). The AI runs on your own free tier. When a daily limit is used up, the book pauses and continues
-          on its own when the limit resets.</p>
-        <ul class="landing-features">
-          <li>
-            <span class="feature-icon"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h8M8 3v2M5.5 5c1 3.5 3.5 6 6.5 7M10.5 5c-.8 3.6-3.3 6.4-6.5 7.5"/><path d="m12 21 4-9 4 9M13.5 18h5"/></svg></span>
-            <h3>Translate to Hebrew</h3>
-            <p>A Hebrew edition of a book in another language, with its chapters, formatting and contents kept.</p>
-          </li>
-          <li>
-            <span class="feature-icon"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 4 5 5L9 20H4v-5L15 4Z"/><path d="m13 6 5 5"/></svg></span>
-            <h3>Fix and modernize Hebrew</h3>
-            <p>Correct the OCR errors of a scanned Hebrew book, or make a modern Hebrew edition of an old one.</p>
-          </li>
-          <li>
-            <span class="feature-icon"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 14v-2a8 8 0 0 1 16 0v2"/><path d="M4 14h3v6H5a1 1 0 0 1-1-1v-5ZM20 14h-3v6h2a1 1 0 0 0 1-1v-5Z"/></svg></span>
-            <h3>Audiobooks</h3>
-            <p>Have a Hebrew or English book read aloud by Gemini's natural voices, into an audiobook with chapters.</p>
-          </li>
-        </ul>
+      <section class="lp-ai" id="ai-tools" aria-labelledby="landing-ai">
+        <div class="lp-wrap lp-ai-grid">
+          <div class="lp-ai-copy">
+            <p class="lp-eyebrow">AI tools</p>
+            <h2 id="landing-ai">Translate, fix and listen, with your own free key</h2>
+            <p class="lp-ai-lead">Sign in and add a free API key from Google AI Studio, or from Cohere, NVIDIA, Mistral or
+              OpenRouter. The AI runs on your own free tier, and your key is stored encrypted.</p>
+            <ul class="lp-tools">
+              <li>
+                <span class="feature-icon"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h8M8 3v2M5.5 5c1 3.5 3.5 6 6.5 7M10.5 5c-.8 3.6-3.3 6.4-6.5 7.5"/><path d="m12 21 4-9 4 9M13.5 18h5"/></svg></span>
+                <div><h3>Translate to Hebrew</h3><p>A Hebrew edition of a book in another language, with its chapters, formatting and contents kept.</p></div>
+              </li>
+              <li>
+                <span class="feature-icon"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 4 5 5L9 20H4v-5L15 4Z"/><path d="m13 6 5 5"/></svg></span>
+                <div><h3>Fix and modernize Hebrew</h3><p>Correct the OCR errors of a scanned Hebrew book, or make a modern Hebrew edition of an old one.</p></div>
+              </li>
+              <li>
+                <span class="feature-icon"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 14v-2a8 8 0 0 1 16 0v2"/><path d="M4 14h3v6H5a1 1 0 0 1-1-1v-5ZM20 14h-3v6h2a1 1 0 0 0 1-1v-5Z"/></svg></span>
+                <div><h3>Audiobooks</h3><p>A Hebrew or English book read aloud by Gemini's natural voices, with chapter marks.</p></div>
+              </li>
+            </ul>
+          </div>
+
+          <div class="lp-ai-demo" aria-hidden="true">
+            <div class="lp-card">
+              <div class="lp-card-head"><b>Your AI keys</b><span class="lp-pill ok">Saved</span></div>
+              <div class="lp-key"><span>Google AI Studio</span><code>•••• •••• 7Qx2</code></div>
+              <ol class="lp-key-steps"><li>Open Google AI Studio</li><li>Create an API key</li><li>Paste it here</li></ol>
+            </div>
+            <div class="lp-card lp-card-job">
+              <div class="lp-card-head"><b>The Little Prince (Hebrew)</b><span class="lp-pill">Paused</span></div>
+              <div class="lp-job-bar"><i></i></div>
+              <p>The free daily limit was used up. It continues on its own when the limit resets, at 09:05.</p>
+              <div class="lp-card-actions"><span class="lp-fake-btn">Try now</span><span class="lp-fake-btn ghost">Don't continue on its own</span></div>
+            </div>
+          </div>
+        </div>
       </section>
 
-      <div class="landing-cta">
-        <p><strong>Have a PDF that deserves to be a real book?</strong> <span class="muted">Sign in to convert your first
-          book.</span></p>
-        <a class="btn primary" href="/auth/login">Sign in with Google</a>
+      <section class="lp-section lp-wrap lp-faq" id="faq" aria-labelledby="landing-faq">
+        <p class="lp-eyebrow">Questions</p>
+        <h2 id="landing-faq">Good to know</h2>
+        <div class="lp-faq-list">
+          <details>
+            <summary>Is it free?</summary>
+            <p>Yes. Converting is free with a monthly page allowance, and signing in with Google gives you more pages than a guest.
+              The AI tools run on your own API key, within your provider's free tier.</p>
+          </details>
+          <details>
+            <summary>Which files can I convert?</summary>
+            <p>PDF books, born-digital or scanned, and EPUB files you want to repair or improve. Scanned pages are read with OCR.</p>
+          </details>
+          <details>
+            <summary>Will the book work on my Kindle?</summary>
+            <p>Yes. The EPUB is made for Send to Kindle and works on other e-readers too. Hebrew books turn their pages right to left.</p>
+          </details>
+          <details>
+            <summary>Who can see my books?</summary>
+            <p>Only you. Your books are private to your account, this site never uses them to train AI, and you can delete them
+              at any time. When you use an AI tool, that book's text goes to the AI provider you chose. See the
+              <a href="/privacy">privacy policy</a>.</p>
+          </details>
+          <details>
+            <summary>What do I need for the AI tools?</summary>
+            <p>A free API key. Google AI Studio is the quickest: sign in with Google, create a key and paste it into AI keys. One
+              Google key covers the AI tools and the audiobook voices.</p>
+          </details>
+          <details>
+            <summary>What happens when a free limit runs out?</summary>
+            <p>The book pauses and continues on its own, from where it stopped, when the limit resets. You can also turn that off
+              and choose when to continue.</p>
+          </details>
+        </div>
+      </section>
+
+      <div class="lp-wrap">
+        <div class="lp-cta">
+          <div>
+            <h2>Have a PDF that deserves to be a real book?</h2>
+            <p>Sign in with Google and convert your first book. It's free.</p>
+          </div>
+          <a class="btn lp-cta-btn" href="/auth/login">Sign in with Google</a>
+        </div>
       </div>
     </section>
 
@@ -423,9 +525,16 @@
     </section>
   </main>
 
-  <footer class="footer muted small">
-    pdf2epub is open source (AGPL-3.0) · <a href="https://github.com/danielkoryat/pdf2epub" rel="noopener" target="_blank">Source code</a>
-    · <a href="/privacy">Privacy</a> · <a href="/terms">Terms</a>
+  <footer class="footer">
+    <div class="footer-inner">
+      <span class="footer-brand"><span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M2 5.5C4.5 4 8 4 12 6c4-2 7.5-2 10-.5V19c-2.5-1.5-6-1.5-10 .5-4-2-7.5-2-10-.5Z"/><path d="M12 6v13.5"/></svg></span>PDF to EPUB</span>
+      <span class="footer-note">Open source (AGPL-3.0) · Made by <a href="https://danielkoryat.com/">Daniel Koryat</a></span>
+      <nav class="footer-links" aria-label="Footer">
+        <a href="https://github.com/danielkoryat/pdf2epub" rel="noopener" target="_blank">Source code</a>
+        <a href="/privacy">Privacy</a>
+        <a href="/terms">Terms</a>
+      </nav>
+    </div>
   </footer>
 
   <div id="tooltip" class="tooltip hidden" role="tooltip"></div>
