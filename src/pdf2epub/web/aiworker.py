@@ -252,6 +252,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.child:
         return run_child(Path(args.child))
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)-7s %(name)s: %(message)s", datefmt="%H:%M:%S")
+    logging.getLogger("httpx").setLevel(logging.WARNING)  # not a line for every poll
     token = os.environ.get("PDF2EPUB_AI_TOKEN", "").strip()
     if not token:
         log.error("PDF2EPUB_AI_TOKEN is not set")
