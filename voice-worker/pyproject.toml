@@ -16,6 +16,7 @@ dependencies = [
     "renikud-plus==0.3.0",
     "soundfile>=0.12",
     "soxr>=0.5",  # resampling BlueTTS's 44.1 kHz to the audiobook's 24 kHz
+    "tzdata",  # Google's day (Gemini's daily limit) runs in Pacific time; Windows and slim images have no time zones
 ]
 
 [project.optional-dependencies]

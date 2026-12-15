@@ -34,7 +34,7 @@ F5-TTS is available on this computer when `voice-lab/.venv-f5` and `voice-lab/f5
 
 F5 offers Standard (16 sampling steps), Balanced (12) and Fast (8). Balanced and Fast trade quality for speed: listen to their samples and try a short chapter first. The initial speed estimate is approximate; the worker replaces it with measured book throughput. Existing jobs retain the quality they were created with.
 
-Gemini requires a Gemini API key on the voice worker: on Windows the generic credential `pdf2epub/gemini` in Windows Credential Manager (`cmdkey /generic:pdf2epub/gemini /user:key /pass:<key>`), elsewhere `GEMINI_API_KEY`. A request carries up to 7,000 letters (about 8 minutes of speech), with the book's opening, chapter titles and headings read inside the passages, so a 200-page book is about 30–40 requests. On the free tier Google allows only about 10 requests a day; the worker waits out a minute limit, and when the day's requests are used up it waits as long as Google says (or until midnight Pacific time) and continues, so a long book takes several days unless billing is on. Every passage it has made is kept in `models/gemini/cache`, so a stopped chapter does not ask again for what is done. The two designed narrators are created in the key's project on first use (their ids are kept in `models/gemini/voices.json`). With billing on, a 200-page book costs about $5 (December 2026 prices).
+Gemini uses the voice worker's own key if it has one, else the book owner's Google AI Studio key from AI keys, which the site sends with the job (on the public site the voice container has no key of its own). The worker's own key: on Windows the generic credential `pdf2epub/gemini` in Windows Credential Manager (`cmdkey /generic:pdf2epub/gemini /user:key /pass:<key>`), elsewhere `GEMINI_API_KEY`. A request carries up to 7,000 letters (about 8 minutes of speech), with the book's opening, chapter titles and headings read inside the passages, so a 200-page book is about 30–40 requests. On the free tier Google allows only about 10 requests a day; the worker waits out a minute limit, and when the day's requests are used up it waits as long as Google says (or until midnight Pacific time) and continues, so a long book takes several days unless billing is on. Every passage it has made is kept in `models/gemini/cache`, so a stopped chapter does not ask again for what is done. The two designed narrators are created in the key's project on first use (their ids are kept in `models/gemini/voices.json`). With billing on, a 200-page book costs about $5 (December 2026 prices).
 
 Deepdub requires a key on the voice worker. On Windows the worker reads the generic credential `pdf2epub/deepdub` from Windows Credential Manager; on other systems set `DEEPDUB_API_KEY` in the worker's environment. `DEEPDUB_REGION=eu` selects the EU endpoint (default `us`); keys are region-specific. The app never puts the key into audiobook options. The published Deepdub voice presets are fixed for now. Account limits, credits and potential charges apply. Network timeouts are not automatically retried because an earlier request may already have incurred charges.
 
@@ -82,9 +82,15 @@ Where the voices are made:
   read and the cover; on the server its container has no access to the data volume and holds no other
   secret. Without a token the API is off on the public site; the local app accepts the worker from the same
   computer without one.
-* **Who may use it**: `PDF2EPUB_AUDIOBOOKS=admins` (the default) shows it to admins only; `everyone` opens it to
-  everyone signed in with Google (never guests), with `PDF2EPUB_AUDIOBOOKS_PER_DAY` (default 1) and
-  `PDF2EPUB_MAX_AUDIOBOOK_CHARS` (default 1,500,000 letters, about 30 hours); `off` hides it.
+* **Who may use it**: `PDF2EPUB_AUDIOBOOKS=admins` (the default) gives the voices made on the server's own processor
+  to admins only; `everyone` opens them to everyone signed in with Google (never guests), with
+  `PDF2EPUB_AUDIOBOOKS_PER_DAY` (default 1) and `PDF2EPUB_MAX_AUDIOBOOK_CHARS` (default 1,500,000 letters, about 30
+  hours); `off` hides audiobooks. **Gemini's voices** are made with the user's own Google AI Studio key (the same
+  key as the AI book tools, see [ai-books.md](ai-books.md)), so they are open to everyone signed in unless audiobooks
+  are off. The voice worker gets the book owner's key with the job (never stored at its end). When Google's daily
+  requests are used up it hands the book back with the reset time (`/api/voice/jobs/<id>/pause`): the book waits
+  until then and continues from its finished passages, or, if the user turned that off, stops with the reset time
+  suggested.
 
 ## Setting up
 

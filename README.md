@@ -22,7 +22,7 @@ for any language Tesseract can read.
   or English, with free open-source voices (BlueTTS, Chatterbox) or Microsoft's online voices. The public site
   makes them on its own server; the local app makes them on your computer, with its GPU for Chatterbox
   ([docs/audiobooks.md](docs/audiobooks.md)).
-* **Translate books into Hebrew, fix OCR errors and modernize old Hebrew with AI** (local app): free cloud providers (Cohere,
+* **Translate books into Hebrew, fix OCR errors and modernize old Hebrew with AI** (local app, and on the site with your own free key): free cloud providers (Cohere,
   Google AI Studio, NVIDIA, Mistral, OpenRouter) or a local model, used in order so one provider's limit never stops a
   book; every paragraph is checked, and a stopped job continues where it was ([docs/ai-books.md](docs/ai-books.md)).
 * **Local web UI** with a library of everything you converted (kept in a local SQLite database). There is also

@@ -154,7 +154,10 @@ class Reader:
         job_id, o = job["id"], job["options"]
         script = self.client.script(job_id)
         cover = self.client.cover(job_id) if job.get("has_cover") else None
-        engine = self.engines.get(o["engine"])
+        from .engines import JOB_KEYS
+
+        own_key = (job.get("keys") or {}).get(JOB_KEYS.get(o["engine"], ""), "")  # the book owner's own key, if it came
+        engine = self.engines.get(o["engine"], key=own_key) if own_key else self.engines.get(o["engine"])
         key = hashlib.sha256(json.dumps(["readalong-v1", o, script, getattr(engine, "cache_key", "")], sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:16]
         work = self.cache / f"{job_id}-{key}"
         work.mkdir(parents=True, exist_ok=True)
@@ -169,6 +172,8 @@ class Reader:
             progress.say("Fast F5 requested: remaining chapters use 8 steps; completed chapters are kept")
         if hasattr(engine, "keepalive"):  # an online engine waiting out a rate limit is not stuck
             engine.keepalive, engine.report = progress.touch, progress.say
+        if hasattr(engine, "pause_long"):  # a limit lasting hours pauses the job: the site holds it until the reset
+            engine.pause_long = True
         if hasattr(engine, "genre"):  # an engine that takes reading directions suits them to the book
             engine.genre = str(script.get("genre") or "")
         progress.touch()  # loading the engine (a download, the first time) is not reading

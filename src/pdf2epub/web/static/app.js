@@ -152,6 +152,7 @@ function renderAccount() {
     box.replaceChildren(...[
       ME.picture ? el("img", { class: "avatar", src: ME.picture, alt: "", referrerpolicy: "no-referrer" }) : null,
       el("div", { class: "who" }, el("span", {}, ME.name || ME.email), el("span", { class: "muted" }, "Unlimited pages")),
+      ME.ai ? el("button", { type: "button", class: "ghost", onclick: () => openAiProviders() }, "AI keys") : null,
       ME.role === "admin" ? el("button", { type: "button", class: "ghost", onclick: openAdmin }, "Dashboard") : null,
       el("button", { type: "button", class: "ghost", onclick: signOut }, "Sign out"),
     ].filter(Boolean));
@@ -169,6 +170,7 @@ function renderAccount() {
   box.replaceChildren(...[
     ME.picture ? el("img", { class: "avatar", src: ME.picture, alt: "", referrerpolicy: "no-referrer" }) : null,
     pages,
+    ME.ai ? el("button", { type: "button", class: "ghost", onclick: () => openAiProviders() }, "AI keys") : null,
     ME.role === "admin" ? el("button", { type: "button", class: "ghost", onclick: openAdmin }, "Dashboard") : null,
     el("button", { type: "button", class: "ghost", onclick: signOut }, "Sign out"),
   ].filter(Boolean));
@@ -185,6 +187,58 @@ const STATUS = {
   building: "Building", done: "Done", failed: "Failed",
 };
 const ACTIVE = new Set(["queued", "preparing", "building"]);
+
+/* ---------------------------------------------------------------- usage limits of the user's own keys */
+
+// When a provider's usage limit is reached, a job waits until it resets (resume_at), or stops with that time suggested.
+function fmtWhen(ts) {
+  const d = new Date(ts * 1000), now = new Date();
+  const tomorrow = new Date(now); tomorrow.setDate(now.getDate() + 1);
+  const time = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  if (d.toDateString() === now.toDateString()) return `today at ${time}`;
+  if (d.toDateString() === tomorrow.toDateString()) return `tomorrow at ${time}`;
+  return `on ${d.toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" })} at ${time}`;
+}
+const waitingForLimit = job => job.status === "queued" && job.resume_at && job.resume_at * 1000 > Date.now();
+const stoppedByLimit = job => job.status === "failed" && job.resume_at && job.resume_at * 1000 > Date.now();
+
+async function resumeJob(job, when) {
+  try {
+    await api(`/api/jobs/${job.id}/resume`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ when }) });
+    track("job_resumed", { when });
+  } catch (err) { alert(err.message); }
+  refreshJobs();
+}
+
+async function holdJob(job) {
+  try { await api(`/api/jobs/${job.id}/hold`, { method: "POST" }); } catch (err) { alert(err.message); }
+  refreshJobs();
+}
+
+// What a card shows for a job a usage limit stopped or holds, and its buttons.
+function limitControls(job, card, buttons) {
+  if (waitingForLimit(job)) {
+    card.append(el("div", { class: "limit-note", dir: "auto" },
+      el("strong", {}, `Paused until ${fmtWhen(job.resume_at)}. `),
+      `${job.notice ? `${job.notice}. ` : ""}It continues on its own then, from where it stopped.`));
+    buttons.prepend(el("button", { type: "button", onclick: () => resumeJob(job, "now") }, "Try now"));
+    buttons.insertBefore(el("button", { type: "button", class: "ghost", onclick: () => holdJob(job) }, "Don't continue on its own"),
+      buttons.querySelector(".danger"));
+  } else if (stoppedByLimit(job)) {
+    card.append(el("div", { class: "limit-note" },
+      `The usage limit resets ${fmtWhen(job.resume_at)}. Schedule the book to continue then? Finished parts are kept.`));
+    buttons.prepend(el("button", { type: "button", class: "primary", onclick: () => resumeJob(job, "reset") }, `Continue ${fmtWhen(job.resume_at)}`));
+  }
+}
+
+/* ---------------------------------------------------------------- AI tools on the public site */
+
+const aiTools = () => INFO.mode === "local" || ME?.ai || (INFO.ai && ME?.role === "guest");
+const needsSignIn = () => INFO.mode === "server" && ME?.role === "guest";
+const snDialog = $("#signin-needed");
+const openSignIn = () => snDialog.showModal();
+$("#sn-close").addEventListener("click", () => snDialog.close());
+$("#sn-cancel").addEventListener("click", () => snDialog.close());
 
 /* ---------------------------------------------------------------- header chips */
 
@@ -323,12 +377,14 @@ function jobCard(job) {
   if (job.status === "done") {
     buttons.append(el("a", { class: "button", href: `/api/jobs/${job.id}/epub`, onclick: () => track("book_downloaded", { kind: job.kind }) },
       el("button", { class: "primary", type: "button" }, "Download EPUB")));
-    if (ME?.audiobooks) buttons.append(el("button", { type: "button", onclick: () => openAudiobook(job) }, "Make audiobook"));
-    if (INFO.mode === "local") {
+    const guest = needsSignIn() && INFO.ai;
+    if (ME?.audiobooks || guest) buttons.append(el("button", { type: "button", onclick: () => guest ? openSignIn() : openAudiobook(job) }, "Make audiobook"));
+    if (aiTools()) {
       const hebrew = ["he", "iw"].includes((job.language || "").split("-")[0]);
-      buttons.append(el("button", { type: "button", onclick: () => openAiJob(job, hebrew ? "ocrfix" : "translate") },
+      const open = task => () => needsSignIn() ? openSignIn() : openAiJob(job, task);
+      buttons.append(el("button", { type: "button", onclick: open(hebrew ? "ocrfix" : "translate") },
         hebrew ? "Fix OCR errors" : "Translate to Hebrew"));
-      if (hebrew) buttons.append(el("button", { type: "button", onclick: () => openAiJob(job, "modernize") }, "Modernize Hebrew"));
+      if (hebrew) buttons.append(el("button", { type: "button", onclick: open("modernize") }, "Modernize Hebrew"));
     }
     if (INFO.library && LIB?.books.some(b => b.job_id === job.id)) buttons.append(el("button", { type: "button", disabled: true }, "In library ✓"));
     else if (INFO.library) buttons.append(el("button", { type: "button", onclick: e => addJobToLibrary(job, e.currentTarget) }, "Add to library"));
@@ -340,13 +396,15 @@ function jobCard(job) {
     buttons.append(el("button", { type: "button", onclick: () => openReview(job.id) }, label));
   }
   if (operation && job.status === "failed") {
-    buttons.append(el("button", { type: "button", onclick: () => retryAiJob(job) }, "Try again"));
+    buttons.append(el("button", { type: "button", onclick: () => retryAiJob(job) }, stoppedByLimit(job) ? "Try again now" : "Try again"));
   }
-  if (!ACTIVE.has(job.status)) {
+  if (!ACTIVE.has(job.status) || waitingForLimit(job)) {
     buttons.append(el("button", { class: "ghost danger", type: "button", title: "Delete", onclick: () => removeJob(job) }, "Delete"));
   }
 
-  const tone = job.status === "done" ? "ok" : job.status === "failed" ? "bad" : job.status === "review" ? "warn" : "active";
+  const paused = waitingForLimit(job);
+  if (paused) status.textContent = "Paused";
+  const tone = job.status === "done" ? "ok" : job.status === "failed" ? "bad" : job.status === "review" || paused ? "warn" : "active";
   const card = el("div", { class: "card job with-icon" },
     el("span", { class: `job-icon ${tone}` }, icon(tone === "ok" ? "check" : tone === "bad" ? "alert" : "doc")),
     el("div", { class: "job-main" },
@@ -356,7 +414,7 @@ function jobCard(job) {
     buttons,
   );
 
-  if (ACTIVE.has(job.status)) {
+  if (ACTIVE.has(job.status) && !paused) {
     const pct = job.total ? Math.round((100 * job.done) / job.total) : 0;
     const bar = el("div", { class: `progress ${job.total > 1 ? "" : "indeterminate"}` }, el("div", { style: job.total > 1 ? `width:${pct}%` : "" }));
     const label = job.status === "queued"
@@ -368,6 +426,7 @@ function jobCard(job) {
   if (job.status === "failed") {
     card.append(el("div", { class: "error" }, job.error || "Failed"));
   }
+  limitControls(job, card, buttons);
   if (job.status === "done" && job.report?.changes?.length) {
     card.append(el("details", { class: "changes-box" },
       el("summary", { class: "muted" }, "What was improved"),
@@ -444,7 +503,8 @@ function voiceLabel(job) {
 
 function audioCard(job) {
   const speaking = job.pending === "speak";
-  const label = job.status === "building" && speaking ? "Reading aloud" : job.status === "queued" && speaking ? "Waiting for voices" : STATUS[job.status] || job.status;
+  const paused = waitingForLimit(job);
+  const label = paused ? "Paused" : job.status === "building" && speaking ? "Reading aloud" : job.status === "queued" && speaking ? "Waiting for voices" : STATUS[job.status] || job.status;
   const status = el("span", { class: `badge ${job.status}` }, label);
   const sub = ["Audiobook", voiceLabel(job)];
   if (job.authors) sub.splice(1, 0, job.authors);
@@ -459,7 +519,7 @@ function audioCard(job) {
   }
   if (job.status === "failed") {
     // The same job again: the voice worker continues from the chapters it already made.
-    buttons.append(el("button", { type: "button", onclick: () => retryAudiobook(job) }, "Try again"));
+    buttons.append(el("button", { type: "button", onclick: () => retryAudiobook(job) }, stoppedByLimit(job) ? "Try again now" : "Try again"));
   }
   if (!ACTIVE.has(job.status) || speaking) {
     buttons.append(el("button", { class: "ghost danger", type: "button", onclick: () => removeJob(job) }, ACTIVE.has(job.status) ? "Cancel" : "Delete"));
@@ -471,7 +531,7 @@ function audioCard(job) {
     ),
     buttons,
   );
-  if (ACTIVE.has(job.status)) {
+  if (ACTIVE.has(job.status) && !paused) {
     const pct = job.total ? Math.round((100 * job.done) / job.total) : 0;
     const bar = el("div", { class: `progress ${job.total ? "" : "indeterminate"}` }, el("div", { style: job.total ? `width:${pct}%` : "" }));
     let text;
@@ -493,6 +553,7 @@ function audioCard(job) {
     if (job.log.length) card.append(el("div", { class: "log", dir: "auto" }, job.log.slice(-4).join("\n")));
   }
   if (job.status === "failed") card.append(el("div", { class: "error" }, job.error || "Failed"));
+  limitControls(job, card, buttons);
   return card;
 }
 
@@ -522,8 +583,10 @@ async function openAudiobook(job) {
   }
   $("#ab-engine").replaceChildren(...engines.map(e => el("option", { value: e.id }, e.label)));
   $("#ab-engine").value = engines.some(e => e.id === VOICES.default.engine) ? VOICES.default.engine : engines[0]?.id || "";
+  if (!$("#ab-engine").value && engines[0]) $("#ab-engine").value = engines[0].id;
   $("#ab-speed").replaceChildren(...VOICES.speeds.map(v => el("option", { value: String(v) }, v === 1 ? "Normal" : `${Math.round(v * 100)}%`)));
   $("#ab-speed").value = String(VOICES.default.speed);
+  $("#ab-auto").checked = true;
   $("#ab-submit").disabled = !engines.length;
   fillVoices();
   abDialog.showModal();
@@ -584,6 +647,9 @@ function fillVoices() {
   $("#ab-quality").replaceChildren(...engine.qualities.map(q => el("option", { value: q.id }, q.label)));
   $("#ab-quality-box").classList.toggle("hidden", engine.qualities.length < 2);
   $("#ab-about").textContent = engine.about;
+  const missingKey = Boolean(engine.key) && engine.has_key === false;
+  $("#ab-key").classList.toggle("hidden", !missingKey);
+  $("#ab-submit").disabled = missingKey;
   describeAudiobook();
 }
 
@@ -597,12 +663,14 @@ function describeAudiobook() {
   const hours = quality ? 10 / quality.factor : 0;
   let text = quality ? `A 10-hour book takes about ${hours < 1 ? `${Math.round(hours * 60)} minutes` : `${Math.round(hours * 10) / 10} hours`} to make.` : "";
   if (engine?.id === "f5" && quality?.id !== "standard") text += " Fewer steps may change the sound; listen to the sample.";
+  if (engine?.key === "google") text = "On Google's free tier only a few requests a day are allowed, so a long book can take several days: it pauses when the day's requests are used up and continues after Google's daily reset. With billing on in AI Studio it is much faster.";
   if (!VOICES.online) text += " The voice worker is offline right now; the audiobook will wait in the queue until it is back.";
   else if (engine && !VOICES.online_engines.includes(engine.id)) text += ` The voice worker can't make ${engine.label} voices.`;
   $("#ab-estimate").textContent = text;
 }
 
 $("#ab-engine").addEventListener("change", fillVoices);
+$("#ab-add-key").addEventListener("click", () => openAiProviders("google"));
 $("#ab-voice").addEventListener("change", describeAudiobook);
 $("#ab-quality").addEventListener("change", describeAudiobook);
 $("#ab-play").addEventListener("click", () => {
@@ -624,7 +692,7 @@ $("#ab-cancel").addEventListener("click", closeAudiobook);
 abDialog.addEventListener("close", () => { abAudio.pause(); abChapterToken++; });
 $("#ab-form").addEventListener("submit", async e => {
   e.preventDefault();
-  const body = { engine: $("#ab-engine").value, voice: $("#ab-voice").value, speed: Number($("#ab-speed").value), quality: $("#ab-quality").value };
+  const body = { engine: $("#ab-engine").value, voice: $("#ab-voice").value, speed: Number($("#ab-speed").value), quality: $("#ab-quality").value, auto_resume: $("#ab-auto").checked };
   if ($("#ab-scope").value === "selected") {
     if (!abChapters) { $("#ab-error").textContent = "Load the chapter list first."; $("#ab-error").classList.remove("hidden"); return; }
     body.chapters = [...$("#ab-chapter-list").querySelectorAll("input:checked")].map(input => Number(input.value));
@@ -675,6 +743,7 @@ async function openAiJob(job, task) {
   $("#ai-book-title").value = "";
   $("#ai-error").classList.add("hidden");
   try { await loadAiProviders(); } catch (err) { alert(err.message); return; }
+  $("#ai-auto").checked = true;
   const preferred = {
     translate: ["cohere", "google", "nvidia", "mistral", "openrouter", "local"],
     ocrfix: ["google", "nvidia", "cohere", "mistral", "openrouter", "local"],
@@ -683,7 +752,16 @@ async function openAiJob(job, task) {
   aiOrder = preferred.filter(id => aiProviders.some(p => p.id === id && p.models[task]));
   // Cohere's models rewrite too freely for a modern edition (they shorten), so it is not ticked by default there.
   renderAiProviderList(new Set(aiProviders.filter(p => p.ready && p.id !== "local" && !(task === "modernize" && p.id === "cohere")).map(p => p.id)));
+  showAiKeyState();
   aiDialog.showModal();
+}
+
+// No key yet: the dialog leads with how to get one.
+function showAiKeyState() {
+  const none = !aiProviders.some(p => p.ready && p.needs_key);
+  $("#ai-nokey").classList.toggle("hidden", !none);
+  $("#ai-providers-box").classList.toggle("hidden", none);
+  $("#ai-submit").disabled = none;
 }
 
 function renderAiProviderList(checked) {
@@ -717,7 +795,7 @@ $("#ai-form").addEventListener("submit", async e => {
   }
   $("#ai-submit").disabled = true;
   try {
-    const body = { providers, notes: $("#ai-notes").value, title: aiTask === "translate" ? $("#ai-book-title").value : "" };
+    const body = { providers, notes: $("#ai-notes").value, title: aiTask === "translate" ? $("#ai-book-title").value : "", auto_resume: $("#ai-auto").checked };
     await api(`/api/jobs/${aiSource.id}/${aiTask}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
     track(`book_${aiTask}_requested`, { providers: providers.join(",") });
     aiDialog.close();
@@ -732,6 +810,7 @@ $("#ai-form").addEventListener("submit", async e => {
 $("#ai-close").addEventListener("click", () => aiDialog.close());
 $("#ai-cancel").addEventListener("click", () => aiDialog.close());
 $("#ai-setup").addEventListener("click", () => openAiProviders());
+$("#ai-nokey-add").addEventListener("click", () => openAiProviders(aiTask === "translate" && INFO.mode === "local" ? "cohere" : "google"));
 
 async function retryAiJob(job) {
   try {
@@ -740,35 +819,59 @@ async function retryAiJob(job) {
   } catch (err) { alert(err.message); }
 }
 
-async function openAiProviders() {
+// The keys: per provider, what its free tier gives, how to get a key (a link and the steps), the key, a test.
+async function openAiProviders(focus = "") {
   try { await loadAiProviders(); } catch (err) { alert(err.message); return; }
+  const server = INFO.mode === "server";
+  $("#aip-intro").textContent = server
+    ? "Use your own free API key from one of these providers. Your keys are stored encrypted with your account, used only for your own books, sent only to the provider they belong to, and never shown again. Book text goes to the provider you choose, under its terms. Remove a key at any time."
+    : "Keys are saved only on this computer (in the app's data folder) and sent only to their own provider. Free tiers have limits; a job uses the next provider in its list when one runs out.";
   $("#aip-error").classList.add("hidden");
-  $("#aip-list").replaceChildren(...aiProviders.map(p => {
+  const order = [...aiProviders].sort((a, b) => (b.id === "google") - (a.id === "google"));
+  $("#aip-list").replaceChildren(...order.map(p => {
     const result = el("span", { class: "small muted", "aria-live": "polite" });
+    const input = p.needs_key ? el("input", { type: "password", name: "key", autocomplete: "off", spellcheck: "false",
+      "aria-label": `${p.label} API key`, placeholder: p.has_key ? `saved (${p.key_hint || "hidden"}): paste a new one to replace it` : "paste your key here" }) : null;
     const test = async () => {
-      result.textContent = "Testing…";
+      result.textContent = "Checking the key…";
+      result.className = "small muted";
       try {
         await saveAiProviders(false);
         const r = await api(`/api/ai/providers/${p.id}/test?task=translate`, { method: "POST" });
         result.textContent = r.message;
-        result.className = `small ${r.ok ? "" : "error"}`;
+        result.className = `small ${r.ok ? "ok-text" : "error"}`;
+        track("ai_key_tested", { provider: p.id, ok: r.ok });
       } catch (err) { result.textContent = err.message; result.className = "small error"; }
     };
+    const remove = async () => {
+      if (!confirm(`Remove your ${p.label} key?`)) return;
+      try {
+        aiProviders = (await api(`/api/ai/providers/${p.id}/key`, { method: "DELETE" })).providers;
+        openAiProviders(p.id);
+      } catch (err) { alert(err.message); }
+    };
+    const steps = p.steps?.length ? el("ol", { class: "key-steps small" }, ...p.steps.map(step => el("li", {}, step))) : null;
     return el("fieldset", { class: "ai-provider-setup", "data-id": p.id },
-      el("legend", {}, p.label),
-      el("p", { class: "small muted" }, p.about, " ",
-        el("a", { href: p.key_url, target: "_blank", rel: "noopener" }, p.needs_key ? "Get a key" : "Download")),
-      p.needs_key
-        ? el("label", {}, "API key ", el("input", { type: "password", name: "key", autocomplete: "off",
-            placeholder: p.has_key ? `saved (${p.key_hint || "hidden"}) - type to replace` : "paste the key" }))
-        : "",
-      el("div", { class: "grid" },
-        el("label", {}, "Model for translation ", el("input", { type: "text", name: "translate", value: p.models.translate || "", placeholder: p.default_models.translate || "" })),
-        el("label", {}, "Model for OCR fixes ", el("input", { type: "text", name: "ocrfix", value: p.models.ocrfix || "", placeholder: p.default_models.ocrfix || "" })),
-        el("label", {}, "Model for modernizing ", el("input", { type: "text", name: "modernize", value: p.models.modernize || "", placeholder: p.default_models.modernize || "" }))),
-      el("div", { class: "buttons" }, el("button", { type: "button", class: "ghost small", onclick: test }, "Test"), result));
+      el("legend", {}, p.label, p.id === "google" ? el("span", { class: "tag" }, "Recommended: also makes audiobooks") : "",
+        p.has_key ? el("span", { class: "tag ok" }, `Key saved ${p.key_hint}`) : ""),
+      el("p", { class: "small" }, p.free || p.about),
+      p.needs_key ? el("p", { class: "small" }, el("a", { href: p.key_url, target: "_blank", rel: "noopener noreferrer" }, p.has_key ? `Open ${p.label}'s keys page ↗` : `Get a free ${p.label} key ↗`)) : "",
+      p.has_key ? "" : steps,
+      input ? el("label", {}, "API key ", input) : "",
+      el("details", { class: "small" }, el("summary", { class: "muted" }, "More about it, and the models"),
+        el("p", { class: "muted" }, p.about),
+        el("div", { class: "grid" },
+          el("label", {}, "Model for translation ", el("input", { type: "text", name: "translate", value: p.models.translate || "", placeholder: p.default_models.translate || "" })),
+          el("label", {}, "Model for OCR fixes ", el("input", { type: "text", name: "ocrfix", value: p.models.ocrfix || "", placeholder: p.default_models.ocrfix || "" })),
+          el("label", {}, "Model for modernizing ", el("input", { type: "text", name: "modernize", value: p.models.modernize || "", placeholder: p.default_models.modernize || "" })))),
+      el("div", { class: "buttons" },
+        el("button", { type: "button", class: p.has_key ? "ghost small" : "small", onclick: test }, p.has_key ? "Test the key" : "Save and test"),
+        p.has_key && server ? el("button", { type: "button", class: "ghost small danger", onclick: remove }, "Remove key") : "",
+        result));
   }));
-  aipDialog.showModal();
+  if (!aipDialog.open) aipDialog.showModal();
+  const target = focus && $("#aip-list").querySelector(`fieldset[data-id="${focus}"]`);
+  if (target) { target.scrollIntoView({ block: "nearest" }); target.querySelector("input[name=key]")?.focus(); }
 }
 
 async function saveAiProviders(close = true) {
@@ -780,10 +883,27 @@ async function saveAiProviders(close = true) {
     updates[box.dataset.id] = entry;
   }
   aiProviders = (await api("/api/ai/providers", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(updates) })).providers;
-  for (const key of $("#aip-list").querySelectorAll("[name=key]")) key.value = "";
+  for (const key of $("#aip-list").querySelectorAll("[name=key]")) {
+    if (key.value) {
+      const p = aiProviders.find(x => x.id === key.closest("fieldset").dataset.id);
+      key.placeholder = `saved (${p?.key_hint || "hidden"}): paste a new one to replace it`;
+    }
+    key.value = "";
+  }
   if (close) aipDialog.close();
-  if (aiDialog.open) renderAiProviderList();
+  keysChanged();
 }
+
+// Dialogs waiting on a key see it at once.
+async function keysChanged() {
+  if (aiDialog.open) { renderAiProviderList(new Set(aiProviders.filter(p => p.ready && p.id !== "local" && !(aiTask === "modernize" && p.id === "cohere")).map(p => p.id))); showAiKeyState(); }
+  if (abDialog.open && VOICES) {
+    const engine = $("#ab-engine").value;
+    await loadVoices();
+    if ($("#ab-engine").value === engine) fillVoices();
+  }
+}
+aipDialog.addEventListener("close", keysChanged);
 
 $("#aip-form").addEventListener("submit", async e => {
   e.preventDefault();

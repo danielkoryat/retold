@@ -193,6 +193,30 @@
         </ul>
       </section>
 
+      <section class="landing-section" aria-labelledby="landing-ai">
+        <h2 id="landing-ai">AI tools, with your own free key</h2>
+        <p class="landing-lead">Sign in and add a free API key from Google AI Studio (or Cohere, NVIDIA, Mistral or
+          OpenRouter). The AI runs on your own free tier. When a daily limit is used up, the book pauses and continues
+          on its own when the limit resets.</p>
+        <ul class="landing-features">
+          <li>
+            <span class="feature-icon"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h8M8 3v2M5.5 5c1 3.5 3.5 6 6.5 7M10.5 5c-.8 3.6-3.3 6.4-6.5 7.5"/><path d="m12 21 4-9 4 9M13.5 18h5"/></svg></span>
+            <h3>Translate to Hebrew</h3>
+            <p>A Hebrew edition of a book in another language, with its chapters, formatting and contents kept.</p>
+          </li>
+          <li>
+            <span class="feature-icon"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 4 5 5L9 20H4v-5L15 4Z"/><path d="m13 6 5 5"/></svg></span>
+            <h3>Fix and modernize Hebrew</h3>
+            <p>Correct the OCR errors of a scanned Hebrew book, or make a modern Hebrew edition of an old one.</p>
+          </li>
+          <li>
+            <span class="feature-icon"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 14v-2a8 8 0 0 1 16 0v2"/><path d="M4 14h3v6H5a1 1 0 0 1-1-1v-5ZM20 14h-3v6h2a1 1 0 0 0 1-1v-5Z"/></svg></span>
+            <h3>Audiobooks</h3>
+            <p>Have a Hebrew or English book read aloud by Gemini's natural voices, into an audiobook with chapters.</p>
+          </li>
+        </ul>
+      </section>
+
       <div class="landing-cta">
         <p><strong>Have a PDF that deserves to be a real book?</strong> <span class="muted">Sign in to convert your first
           book.</span></p>
@@ -431,6 +455,11 @@
           <label id="ab-quality-box">Quality <select id="ab-quality"></select></label>
         </div>
         <p id="ab-about" class="muted small"></p>
+        <div id="ab-key" class="callout hidden">
+          <p><strong>These voices use your own Google AI Studio key.</strong> It's free and takes about two minutes:
+            the same key works for the AI book tools.</p>
+          <button type="button" class="primary small" id="ab-add-key">Add your Google key</button>
+        </div>
         <label>Chapters
           <select id="ab-scope"><option value="all">Entire book</option><option value="selected">Choose chapters</option></select>
         </label>
@@ -440,6 +469,7 @@
           <div id="ab-chapter-list" class="audiobook-chapters"></div>
         </div>
         <p id="ab-estimate" class="small"></p>
+        <label class="check"><input type="checkbox" id="ab-auto" checked> If a usage limit is reached, continue on its own when it resets</label>
         <p id="ab-error" class="error hidden" role="alert"></p>
         <div class="buttons dialog-actions">
           <button type="button" class="ghost" id="ab-cancel">Cancel</button>
@@ -459,15 +489,23 @@
       <div class="dialog-body">
         <p class="muted"><bdi id="ai-book"></bdi></p>
         <p id="ai-about" class="small"></p>
-        <label>AI providers, in order <span class="muted small">(when one reaches its limit, the next one continues)</span></label>
-        <div id="ai-provider-list" class="ai-providers"></div>
-        <p class="small"><button type="button" class="ghost small" id="ai-setup">Set up providers and API keys…</button></p>
+        <div id="ai-nokey" class="callout hidden">
+          <p><strong>Add a free API key to start.</strong> The AI work is done by a provider you choose, with your own key,
+            so its free tier is yours. Google AI Studio is the quickest: sign in with Google and create a key, about two minutes.</p>
+          <button type="button" class="primary small" id="ai-nokey-add">Add a free key</button>
+        </div>
+        <div id="ai-providers-box">
+          <label>AI providers, in order <span class="muted small">(when one reaches its limit, the next one continues)</span></label>
+          <div id="ai-provider-list" class="ai-providers"></div>
+        </div>
+        <p class="small"><button type="button" class="ghost small" id="ai-setup">Add or change API keys…</button></p>
         <label id="ai-title-box">Hebrew title <span class="muted small">(optional; translated automatically if empty)</span>
           <input id="ai-book-title" type="text" dir="rtl" maxlength="300">
         </label>
         <label>Notes for the model <span class="muted small">(optional: names, style, anything special about this book)</span>
           <textarea id="ai-notes" rows="3" maxlength="4000" dir="auto"></textarea>
         </label>
+        <label class="check"><input type="checkbox" id="ai-auto" checked> If a usage limit is reached, continue on its own when it resets</label>
         <p id="ai-error" class="error hidden" role="alert"></p>
         <div class="buttons dialog-actions">
           <button type="button" class="ghost" id="ai-cancel">Cancel</button>
@@ -480,11 +518,11 @@
   <dialog id="ai-providers-dialog" aria-labelledby="aip-title">
     <form id="aip-form">
       <div class="dialog-head">
-        <h3 id="aip-title">AI providers</h3>
+        <h3 id="aip-title">Your AI keys</h3>
         <button class="ghost" type="button" id="aip-close" aria-label="Close">✕</button>
       </div>
       <div class="dialog-body">
-        <p class="muted small">Keys are saved only on this computer (in the app's data folder) and sent only to their own
+        <p class="muted small" id="aip-intro">Keys are saved only on this computer (in the app's data folder) and sent only to their own
           provider. Free tiers have limits; a job uses the next provider in its list when one runs out.</p>
         <div id="aip-list"></div>
         <p id="aip-error" class="error hidden" role="alert"></p>
@@ -494,6 +532,21 @@
         </div>
       </div>
     </form>
+  </dialog>
+
+  <dialog id="signin-needed" aria-labelledby="sn-title">
+    <div class="dialog-head">
+      <h3 id="sn-title">Sign in to use the AI tools</h3>
+      <button class="ghost" type="button" id="sn-close" aria-label="Close">✕</button>
+    </div>
+    <div class="dialog-body">
+      <p>Translating, fixing scanned Hebrew and modernizing a book, and making audiobooks with Gemini's voices, run on an
+        AI provider with your own free API key. Sign in with Google so your key and your books stay with your account.</p>
+      <div class="buttons dialog-actions">
+        <button type="button" class="ghost" id="sn-cancel">Not now</button>
+        <a class="button" href="/auth/login"><button type="button" class="primary">Sign in with Google</button></a>
+      </div>
+    </div>
   </dialog>
 
   <dialog id="details" aria-labelledby="d-head">

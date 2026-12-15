@@ -1,6 +1,7 @@
 """Gemini 3.8 Flash TTS (Google's Gemini API): expressive online narration in Hebrew and English.
 
-Book text is sent to Google. The key comes from GEMINI_API_KEY or the Windows credential "pdf2epub/gemini". On the
+Book text is sent to Google. The key is the book owner's own, sent with the job by the site (the public site's users
+paste their Google AI Studio key), else GEMINI_API_KEY or the Windows credential "pdf2epub/gemini". On the
 free tier Google may use what is sent to improve its products, and the requests a project may make per minute and
 per day are limited (the limits are shown per project in Google AI Studio).
 
@@ -9,7 +10,9 @@ A book is many requests, so this engine is built to be stopped and to wait:
     (a limit, a restart) does not ask Google for the same passage again;
   * a rate limit is waited out: the pause Google asks for, or, when the day's requests are used up, until Google's
     day starts again (midnight Pacific time). While it waits it tells the reader it is alive, so the stall watchdog
-    does not restart the worker, and it says why in the job's log.
+    does not restart the worker, and it says why in the job's log. Reading a job (pause_long), a wait longer than
+    PAUSE_AFTER is not waited here: it raises Paused, and the site holds the job until the limit resets, so the
+    worker can read other people's books meanwhile.
 
 Voices: the narrators "narrator-m", "narrator-m2" and "narrator-f" are custom voices designed (Gemini voice design)
 from a description of a native Israeli audiobook narrator; they are created in the key's project on first use and
@@ -110,6 +113,7 @@ PACIFIC = ZoneInfo("America/Los_Angeles")
 # After a daily limit, the next day's requests start at a random time within this many hours of Google's reset,
 # not at the same minute every day (Google's day runs midnight to midnight Pacific, so there is room left after it).
 DAILY_SPREAD_HOURS = 12
+PAUSE_AFTER = 15 * 60  # reading a job, a longer wait pauses the job instead (see Paused)
 OUTAGE_PAUSES = (20, 60, 120, 300, 600, 900, 900)  # server errors and dropped connections: about 48 minutes in all
 
 
@@ -126,10 +130,14 @@ class GeminiEngine:
     cache_key = f"{MODEL}-v1"
 
     def __init__(self, models: Path, http: httpx.Client | None = None, sleep: Callable[[float], None] = time.sleep,
-                 now: Callable[[], dt.datetime] | None = None, jitter: Callable[[], float] = random.random):
-        self.key = credential(*CREDENTIAL)
+                 now: Callable[[], dt.datetime] | None = None, jitter: Callable[[], float] = random.random, key: str = ""):
+        own = credential(*CREDENTIAL)
+        self.key = key or own
         if not self.key:
-            raise RuntimeError("The Gemini API key is missing from Windows Credential Manager (pdf2epub/gemini) or GEMINI_API_KEY")
+            raise RuntimeError("No Google AI Studio key for this book: add your key in AI keys, then press Try again")
+        # The designed narrators live in the key's Google project: each key keeps its own list of them.
+        self.voices_file = "voices.json" if self.key == own else f"voices-{hashlib.sha256(self.key.encode()).hexdigest()[:16]}.json"
+        self.pause_long = False  # set by the reader: long waits pause the job (Paused) instead of waiting here
         self.dir = models / "gemini"
         (self.dir / "cache").mkdir(parents=True, exist_ok=True)
         self.http = http or httpx.Client(timeout=httpx.Timeout(600, connect=30))
@@ -150,7 +158,7 @@ class GeminiEngine:
             return PREBUILT[voice]
         if voice not in DESIGNED:
             raise ValueError(f"Unknown Gemini voice {voice!r}")
-        path = self.dir / "voices.json"
+        path = self.dir / self.voices_file
         known = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
         if voice not in known:
             gender, description = DESIGNED[voice]
@@ -280,6 +288,13 @@ class GeminiEngine:
         return Quota(wait, daily, detail)
 
     def _wait(self, quota: Quota) -> None:
+        if self.pause_long and quota.wait > PAUSE_AFTER:
+            from . import Paused
+
+            wait = quota.wait - (self.jitter() * DAILY_SPREAD_HOURS * 3600 if quota.daily else 0)  # no spread: continue at the reset
+            resume = self.now().timestamp() + max(wait, 60)
+            what = "daily limit" if quota.daily else "rate limit"
+            raise Paused(resume, f"Google's {what} for your Gemini key is used up; the book continues when it resets")
         if quota.daily:
             until = (self.now() + dt.timedelta(seconds=quota.wait)).astimezone()
             self.report(f"Gemini's daily limit is used up; continuing at {until:%H:%M} on {until:%d %b} "

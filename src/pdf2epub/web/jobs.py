@@ -46,6 +46,7 @@ STAGE_LABELS = {
     "translate": "Translating",
     "ocrfix": "Correcting OCR errors",
     "modernize": "Modernizing the Hebrew",
+    "finalize": "Checking the new book",
 }
 
 
@@ -77,6 +78,8 @@ class Job:
     size: int = 0
     speed: float | None = None  # audiobooks: how many times faster than real time it is being read
     ip: str = ""  # the network the upload came from (server mode; guests are counted by it)
+    resume_at: float | None = None  # a usage limit was reached: queued, wait until then; failed, it could continue then
+    notice: str = ""  # why a queued job is waiting
 
     @classmethod
     def from_row(cls, row: dict) -> "Job":
@@ -98,6 +101,24 @@ class Job:
         data = asdict(self)
         data["log"] = self.log[-200:]
         return data
+
+
+PAUSE_MIN_SECONDS = 60
+PAUSE_MAX_SECONDS = 35 * 24 * 3600  # a monthly quota resets within this
+
+
+def pause_job(db: Database, job: Job, resume_at: float | None, message: str) -> str:
+    """A provider's usage limit (the user's own API key) stops a job until it resets. With "continue on its own"
+    (the job's auto_resume option, on unless the user turned it off) the job waits in the queue until resume_at;
+    otherwise it stops with resume_at as the suggested time to continue. Returns "scheduled" or "stopped"."""
+    now = time.time()
+    when = min(max(resume_at or now + 3600, now + PAUSE_MIN_SECONDS), now + PAUSE_MAX_SECONDS)
+    message = message.strip()[:500]
+    if (job.options or {}).get("auto_resume", True):
+        db.update_job(job.id, status="queued", worker="", resume_at=when, notice=message, error="", attempts=0, speed=None)
+        return "scheduled"
+    db.update_job(job.id, status="failed", pending=None, worker="", resume_at=when, notice="", error=message, speed=None)
+    return "stopped"
 
 
 class Library:

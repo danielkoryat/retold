@@ -26,8 +26,9 @@ CHARS_PER_SECOND = {"he": 14.0, "en": 16.0}
 ENGINES: dict[str, dict] = {
     "gemini": {
         "label": "Gemini (Google)",
-        "about": "Google's Gemini 3.8 Flash TTS: expressive, natural narration. Book text is sent to Google; on the free "
-                 "tier Google may use it, and a long book can take more than a day because of daily request limits.",
+        "about": "Google's Gemini 3.8 Flash TTS, made with your own Google AI Studio key: expressive, natural narration. "
+                 "Book text is sent to Google under your account; on the free tier Google may use it, and daily request "
+                 "limits mean a long book can take several days.",
         "languages": ["he", "en"],
         "voices": [
             {"id": "narrator-m", "label": "Israeli narrator (male, designed)", "gender": "male"},
@@ -41,6 +42,7 @@ ENGINES: dict[str, dict] = {
             {"id": "kore", "label": "Kore — firm", "gender": "female"},
         ],
         "qualities": {"standard": 3.0},
+        "key": "google",  # made with the user's own Google AI Studio key (the same key as the AI book tools)
     },
     "deepdub": {
         "label": "Deepdub",
@@ -143,7 +145,7 @@ def catalog(speeds: dict[str, float] | None = None) -> dict:
             voices.append({**v, "languages": langs, "samples": samples})
         qualities = [{"id": q, "label": QUALITY_LABELS[q], "factor": speeds.get(f"{key}/{q}", f)} for q, f in engine["qualities"].items()]
         engines.append({"id": key, "label": engine["label"], "about": engine["about"], "languages": engine["languages"],
-                        "voices": voices, "qualities": qualities})
+                        "voices": voices, "qualities": qualities, "key": engine.get("key", "")})
     return {"engines": engines, "speeds": list(SPEEDS), "default": DEFAULT}
 
 

@@ -19,7 +19,7 @@ import hmac
 import ipaddress
 import shutil
 import time
-from typing import Any
+from typing import Any, Callable
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, Response
@@ -28,7 +28,7 @@ from pydantic import BaseModel, Field
 from ..voices import ENGINES
 from .auth import Auth
 from .db import Database
-from .jobs import Job, Library
+from .jobs import Job, Library, pause_job
 from .security import RateLimiter
 from .settings import Settings
 
@@ -60,12 +60,18 @@ class FailBody(BaseModel):
     message: str = Field(max_length=500)
 
 
+class PauseBody(BaseModel):
+    resume_at: float | None = None
+    message: str = Field(max_length=500)
+
+
 def online_workers(db: Database) -> list[dict[str, Any]]:
     cutoff = time.time() - ONLINE_SECONDS
     return [w for w in db.voice_workers() if w["last_seen"] >= cutoff]
 
 
-def router(settings: Settings, db: Database, library: Library, auth: Auth, limiter: RateLimiter) -> APIRouter:
+def router(settings: Settings, db: Database, library: Library, auth: Auth, limiter: RateLimiter,
+           keys_for: Callable[[str, list[str]], dict[str, dict[str, Any]]] | None = None) -> APIRouter:
     r = APIRouter(prefix="/api/voice")
 
     def worker(request: Request) -> str:
@@ -106,6 +112,12 @@ def router(settings: Settings, db: Database, library: Library, auth: Auth, limit
         auth.audit(request, None, "voice.claim", target=job.id, worker=name, attempt=job.attempts)
         data = {k: getattr(job, k) for k in ("id", "title", "authors", "language", "options", "summary", "attempts")}
         data["has_cover"] = library.audio_cover_path(job).is_file()
+        # An online voice made with the owner's own key (Gemini: their Google AI Studio key): that key, for this job.
+        provider = ENGINES.get((job.options or {}).get("engine", ""), {}).get("key")
+        if provider and keys_for is not None:
+            key = keys_for(job.owner_id, [provider]).get(provider, {}).get("key")
+            if key:
+                data["keys"] = {provider: key}
         return JSONResponse(data)
 
     @r.get("/jobs/{job_id}/script")
@@ -181,6 +193,15 @@ def router(settings: Settings, db: Database, library: Library, auth: Auth, limit
                       log=[*job.log, f"{time.strftime('%H:%M:%S')} Audiobook ready: {size / 1024 / 1024:.0f} MB"][-200:])
         auth.audit(request, None, "voice.finish", target=job.id, worker=name, bytes=size)
         return {"ok": True}
+
+    @r.post("/jobs/{job_id}/pause")
+    def pause(job_id: str, body: PauseBody, request: Request, name: str = Depends(worker)) -> dict:
+        """The voice service's usage limit is used up (a free tier's daily requests): wait until it resets."""
+        job = claimed(job_id, name)
+        outcome = pause_job(db, job, body.resume_at, body.message)
+        db.update_job(job.id, log=[*job.log, f"{time.strftime('%H:%M:%S')} {body.message[:250]}"][-200:])
+        auth.audit(request, None, "voice.pause", target=job.id, worker=name, result=outcome)
+        return {"ok": True, "outcome": outcome}
 
     @r.post("/jobs/{job_id}/fail")
     def fail(job_id: str, body: FailBody, request: Request, name: str = Depends(worker)) -> dict:

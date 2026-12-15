@@ -4,7 +4,8 @@
   chatterbox  Chatterbox Multilingual (open source): Hebrew and English, on an NVIDIA GPU. Its voices are copied
               from a short BlueTTS recording of the voice of the same name.
   edge        Microsoft Edge's online read-aloud voices (an unofficial service).
-  gemini      Gemini 3.8 Flash TTS (Google's Gemini API): expressive online narration; needs a Gemini API key.
+  gemini      Gemini 3.8 Flash TTS (Google's Gemini API): expressive online narration; needs a Gemini API key, the
+              book owner's own (it comes with the job) or this computer's.
 
 The voices each engine offers must match the catalog the site shows (pdf2epub/voices.py).
 """
@@ -32,6 +33,19 @@ VOICES = {
 }
 
 
+# Engines made with the book owner's own API key, which the site sends with the job: engine -> the key's provider.
+JOB_KEYS = {"gemini": "google"}
+
+
+class Paused(Exception):
+    """An online engine's usage limit lasts (a free tier's daily requests): the job should wait until resume_at
+    (seconds since the epoch) rather than keep this worker busy waiting."""
+
+    def __init__(self, resume_at: float, message: str):
+        super().__init__(message)
+        self.resume_at, self.message = resume_at, message
+
+
 class Engine(Protocol):
     name: str
     group_chars: int  # read consecutive paragraphs together up to this many letters (0: one at a time)
@@ -48,11 +62,7 @@ def installed() -> list[str]:
 
     if deepdub_key():
         names.append("deepdub")
-    from ..deepdub_credentials import credential
-    from .gemini import CREDENTIAL as GEMINI_CREDENTIAL
-
-    if credential(*GEMINI_CREDENTIAL):
-        names.append("gemini")
+    names.append("gemini")  # with this computer's key (GEMINI_API_KEY) or the key that comes with a job
     from .f5 import available as f5_available
 
     if f5_available():
@@ -64,6 +74,13 @@ def installed() -> list[str]:
     if importlib.util.find_spec("edge_tts"):
         names.append("edge")
     return names
+
+
+def _own_gemini_key() -> str:
+    from ..deepdub_credentials import credential
+    from .gemini import CREDENTIAL
+
+    return credential(*CREDENTIAL)
 
 
 def _cuda() -> bool:
@@ -83,9 +100,19 @@ class Engines:
         self.names = names
         self._loaded: dict[str, Engine] = {}
 
-    def get(self, name: str) -> Engine:
+    def get(self, name: str, key: str = "") -> Engine:
+        """The engine; for gemini with a job's own key, one instance per key (each has its own designed voices)."""
         if name not in self.names:
             raise RuntimeError(f"The {name} voice engine is not installed on this computer")
+        if name == "gemini" and key and not _own_gemini_key():  # this computer's own key, if it has one, comes first
+            import hashlib
+
+            slot = f"gemini:{hashlib.sha256(key.encode()).hexdigest()[:16]}"
+            if slot not in self._loaded:
+                from .gemini import GeminiEngine
+
+                self._loaded[slot] = GeminiEngine(self.models, key=key)
+            return self._loaded[slot]
         if name not in self._loaded:
             log.info("Loading the %s voice engine", name)
             if name == "blue":

@@ -36,6 +36,14 @@ visitor ── Cloudflare ── Caddy (TLS, :443) ── web container (127.0.0
 The image works on x86-64 and ARM64 (for example Oracle Cloud's Ampere machines). It needs no GPU. On two ARM
 cores a 300-page scanned book takes roughly 35 to 45 minutes; born-digital PDFs are much faster.
 
+- **ai** runs the AI book tools (translate, fix OCR errors, modernize) with each user's own API key. Same image as
+  the web app, no data volume; it talks only to the web container's AI worker API, signing with
+  `PDF2EPUB_AI_TOKEN`, and to the AI providers. See [ai-books.md](ai-books.md).
+
+`PDF2EPUB_KEY_SECRET` encrypts the keys users save. `deploy/deploy.sh` creates it and `PDF2EPUB_AI_TOKEN` in
+`secrets.env` the first time if they are missing, and copies the AI token alone into `ai.env`. Back up
+`secrets.env`: without the same key secret, saved keys can't be read and users have to add them again.
+
 ## 1. Google sign-in credentials
 
 1. Open <https://console.cloud.google.com/>, create a project (for example "pdf2epub").

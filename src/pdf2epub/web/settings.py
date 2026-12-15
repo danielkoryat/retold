@@ -48,6 +48,8 @@ class Limits:
     # Audiobooks (when open to everyone, see Settings.audiobooks; admins have no limits)
     audiobooks_per_day: int = 1
     max_audiobook_chars: int = 1_500_000  # letters of text to read, about 30 hours
+    # AI book tools with the user's own API key (translate, fix OCR, modernize): new jobs a day, per user
+    ai_jobs_per_day: int = 5
 
     @classmethod
     def from_env(cls) -> "Limits":
@@ -77,6 +79,10 @@ class Settings:
     # the voice container) signs its requests with.
     audiobooks: str = "admins"
     voice_token: str = ""
+    # The users' own API keys (AI tools, online voices): encrypted with key_secret; the AI worker container calls
+    # the site with ai_token. Without key_secret the public site offers neither.
+    key_secret: str = ""
+    ai_token: str = ""
     limits: Limits = field(default_factory=Limits)
 
     @property
@@ -114,6 +120,8 @@ class Settings:
             turnstile_secret=os.environ.get("PDF2EPUB_TURNSTILE_SECRET", "").strip(),
             audiobooks=os.environ.get("PDF2EPUB_AUDIOBOOKS", "admins").strip().lower(),
             voice_token=os.environ.get("PDF2EPUB_VOICE_TOKEN", "").strip(),
+            key_secret=os.environ.get("PDF2EPUB_KEY_SECRET", "").strip(),
+            ai_token=os.environ.get("PDF2EPUB_AI_TOKEN", "").strip(),
             limits=Limits.from_env(),
         )
         values.update(overrides)
@@ -127,6 +135,10 @@ class Settings:
             raise ValueError("PDF2EPUB_AUDIOBOOKS must be 'off', 'admins' or 'everyone'")
         if self.voice_token and len(self.voice_token) < 32:
             raise ValueError("PDF2EPUB_VOICE_TOKEN must be at least 32 characters")
+        if self.ai_token and len(self.ai_token) < 32:
+            raise ValueError("PDF2EPUB_AI_TOKEN must be at least 32 characters")
+        if self.key_secret and len(self.key_secret) < 32:
+            raise ValueError("PDF2EPUB_KEY_SECRET must be at least 32 characters")
         if not self.server:
             return
         missing = [name for name, value in (
@@ -141,6 +153,12 @@ class Settings:
             raise ValueError("PDF2EPUB_SESSION_SECRET must be at least 32 characters (use: python -c \"import secrets; print(secrets.token_urlsafe(48))\")")
         if not self.base_url.startswith("https://"):
             raise ValueError("server mode must be served over https (PDF2EPUB_BASE_URL)")
+
+    @property
+    def own_keys(self) -> bool:
+        """Whether people can use their own API keys here: always in the local app; on the public site when the
+        key secret is set."""
+        return not self.server or bool(self.key_secret)
 
     def effective_session_secret(self) -> str:
         # Local mode has no sign-in; the secret only signs the short-lived OAuth state, so a random one is fine.

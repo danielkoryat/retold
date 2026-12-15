@@ -8,8 +8,11 @@
 #         data volume and /tmp, and is capped in memory and processes. Each job runs in its own child process
 #         with a time limit.
 # voice   reads finished books aloud (docs/audiobooks.md). It talks to the web app over the voice API with its
-#         token, never sees the uploaded files or the data volume, and reaches the internet only for
-#         Microsoft's Edge voices.
+#         token, never sees the uploaded files or the data volume, and reaches the internet for Microsoft's
+#         Edge voices and Google's Gemini voices (with the book owner's own key, sent with the job).
+# ai      runs the AI book tools with each user's own API keys (docs/ai-books.md). It talks to the web app over the
+#         AI worker API with its token, gets one book and its owner's keys at a time, never sees the data volume,
+#         and reaches the internet for the AI providers. Each book runs in a child process without the token.
 # All run as an unprivileged user with every Linux capability dropped and a read-only root filesystem.
 
 name: pdf2epub
@@ -87,6 +90,23 @@ services:
     cpus: 1.5
     pids_limit: 128
     stop_grace_period: 20s
+    depends_on:
+      web:
+        condition: service_started
+
+  ai:
+    <<: *sandbox
+    command: ["pdf2epub-ai-worker", "--url", "http://web:5250", "--name", "server"]
+    env_file: [ai.env] # PDF2EPUB_AI_TOKEN only; deploy.sh copies it from secrets.env
+    volumes: [] # no data volume: the book comes over the API
+    tmpfs:
+      - /tmp:size=1g,mode=1777 # the books being worked on (an EPUB in, an EPUB out, the paragraph cache)
+    networks: [web]
+    mem_limit: 1g
+    memswap_limit: 1g
+    cpus: 0.5
+    pids_limit: 64
+    stop_grace_period: 10s
     depends_on:
       web:
         condition: service_started

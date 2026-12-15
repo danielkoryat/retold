@@ -21,6 +21,7 @@ import socket
 import subprocess
 import sys
 import threading
+import time
 import webbrowser
 from datetime import datetime
 from pathlib import Path
@@ -35,13 +36,15 @@ from .. import config
 from ..edit import chapter_preview, chapter_summaries
 from ..model import Kind
 from ..validate import epubcheck_available
-from ..voices import catalog, estimate, measured_speeds, validate_options
+from ..voices import ENGINES, catalog, estimate, measured_speeds, validate_options
 from . import admin as admin_api
+from . import aiapi
 from . import m4b
 from . import voice as voice_api
 from .auth import Auth
 from .db import Database
 from .jobs import ACTIVE, Job, Library
+from .keys import KeyCipher, UserKeys
 from .quota import Quota
 from .security import RateLimiter, SecurityMiddleware, network_of
 from .settings import Settings
@@ -80,6 +83,11 @@ class AiJobBody(BaseModel):
     providers: list[str] = Field(min_length=1, max_length=10)
     notes: str = Field(default="", max_length=4000)
     title: str = Field(default="", max_length=300)
+    auto_resume: bool = True  # when a usage limit is reached, continue on its own when it resets
+
+
+class ResumeBody(BaseModel):
+    when: str = Field(pattern="^(now|reset)$")
 
 
 class AudiobookBody(BaseModel):
@@ -89,6 +97,7 @@ class AudiobookBody(BaseModel):
     quality: str = Field(default="", max_length=20)
     chapters: list[int] | None = Field(default=None, max_length=10000)
     chapter_source: str = Field(default="", max_length=64)
+    auto_resume: bool = True
 
 
 def create_app(data_dir: Path | None = None, settings: Settings | None = None, start_worker: bool | None = None) -> FastAPI:
@@ -231,7 +240,7 @@ def create_app(data_dir: Path | None = None, settings: Settings | None = None, s
         data: dict[str, Any] = {"mode": settings.mode, "tesseract": tesseract, "epubcheck": epubcheck_available(),
                                 "instance": app.state.instance,
                                 "can_restart": not settings.server and hasattr(app.state, "restart"),
-                                "library": not settings.server}
+                                "library": not settings.server, "ai": settings.own_keys}
         if settings.server:
             data["guests"] = settings.allow_guests
             data["turnstile"] = settings.turnstile_site_key if settings.turnstile_secret else ""
@@ -273,19 +282,60 @@ def create_app(data_dir: Path | None = None, settings: Settings | None = None, s
             "max_storage_mb": limits.guest_max_storage_mb if guest else limits.max_storage_mb,
         }
 
+    cipher = KeyCipher(settings.key_secret) if settings.server and settings.key_secret else None
+    KEY_ENGINES = {name: spec["key"] for name, spec in ENGINES.items() if spec.get("key")}
+
+    def ai_for(user: dict) -> bool:
+        """Who may use the AI book tools: in the local app, the user; on the public site, everyone signed in with
+        Google, with their own API keys (not guests: their books and keys would not last)."""
+        if not settings.server:
+            return True
+        return cipher is not None and user["role"] in ("user", "admin")
+
+    def key_store(user: dict):
+        if not settings.server:
+            from ..ai import AiSettings
+            return AiSettings(settings.data_dir)
+        if not ai_for(user):
+            raise HTTPException(404, "Not found")
+        return UserKeys(db, cipher, user["id"])
+
+    def keys_for(owner_id: str, providers: list[str]) -> dict[str, dict[str, Any]]:
+        """An owner's keys for these providers, for the worker running the owner's job."""
+        if not settings.server:
+            from ..ai import AiSettings
+            stored = AiSettings(settings.data_dir).load()
+            return {p: {"key": stored[p]["key"], "models": stored[p].get("models", {})} for p in providers
+                    if stored.get(p, {}).get("key")}
+        if cipher is None:
+            return {}
+        return UserKeys(db, cipher, owner_id).keys_for(providers)
+
+    def has_key(user: dict, provider: str) -> bool:
+        if not settings.server:
+            return True  # the local voice worker may have a key of its own
+        return bool(cipher) and any(r["provider"] == provider and r["secret"] for r in db.user_keys(user["id"]))
+
+    def audiobook_engines(user: dict) -> set[str]:
+        """The voice engines a user may ask for. Guests: none. On the public site the engines that run on the
+        server's own processor follow PDF2EPUB_AUDIOBOOKS (admins, everyone signed in, off); the online voices made
+        with the user's own key (Gemini) are open to everyone signed in, unless audiobooks are off."""
+        if not settings.server:
+            return set(ENGINES)
+        if settings.audiobooks == "off" or user["role"] not in ("user", "admin"):
+            return set()
+        if user["role"] == "admin" or settings.audiobooks == "everyone":
+            return set(ENGINES)
+        return set(KEY_ENGINES) if cipher is not None else set()
+
     def audiobooks_for(user: dict) -> bool:
-        """Who may ask for audiobooks: nobody, admins, or everyone signed in with Google (guests never: the voices
-        take hours of a home computer's time)."""
-        if settings.audiobooks == "off":
-            return False
-        if settings.audiobooks == "admins":
-            return user["role"] == "admin"
-        return user["role"] in ("user", "admin")
+        return bool(audiobook_engines(user))
 
     @app.get("/api/me")
     def me(request: Request, user: dict = Depends(reader)) -> dict:
         data = {k: user[k] for k in ("id", "email", "name", "picture", "role")}
         data["audiobooks"] = audiobooks_for(user)
+        data["ai"] = ai_for(user)
         if settings.server:
             today = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
             data["balance"] = quota.balance(user["id"], network(request)).as_dict()
@@ -508,10 +558,13 @@ def create_app(data_dir: Path | None = None, settings: Settings | None = None, s
     @app.get("/api/voices")
     def voices(user: dict = Depends(reader)) -> dict:
         """The voices an audiobook can be read with, and whether a voice worker is online to read it."""
-        if not audiobooks_for(user):
+        allowed = audiobook_engines(user)
+        if not allowed:
             raise HTTPException(404, "Not found")
         workers = voice_api.online_workers(db)
-        return {**catalog(measured_speeds(workers)), "online": bool(workers), "online_engines": sorted({e for w in workers for e in w["engines"]})}
+        data = catalog(measured_speeds(workers))
+        data["engines"] = [{**e, "has_key": not e["key"] or has_key(user, e["key"])} for e in data["engines"] if e["id"] in allowed]
+        return {**data, "online": bool(workers), "online_engines": sorted({e for w in workers for e in w["engines"]})}
 
     @app.post("/api/jobs/{job_id}/audiobook")
     def make_audiobook(job_id: str, body: AudiobookBody, request: Request, user: dict = Depends(writer)) -> dict:
@@ -525,6 +578,11 @@ def create_app(data_dir: Path | None = None, settings: Settings | None = None, s
             options = validate_options(body.model_dump(), source.language)
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from None
+        if options["engine"] not in audiobook_engines(user):
+            raise HTTPException(403, "Those voices are not available to your account.")
+        if options["engine"] in KEY_ENGINES and not has_key(user, KEY_ENGINES[options["engine"]]):
+            raise HTTPException(400, "Add your Google AI Studio key first (AI keys): these voices are made with it.")
+        options["auto_resume"] = body.auto_resume
         if body.chapters is not None:
             if not body.chapters or any(i < 0 for i in body.chapters) or len(set(body.chapters)) != len(body.chapters):
                 raise HTTPException(400, "Choose at least one chapter, without duplicates.")
@@ -580,42 +638,57 @@ def create_app(data_dir: Path | None = None, settings: Settings | None = None, s
         library.submit(job)
         return public(job)
 
-    # -- AI translation and OCR correction (local app only; the user's own provider keys) ------------------
-
-    def ai_settings():
-        if settings.server:
-            raise HTTPException(404, "Not found")
-        from ..ai import AiSettings
-        return AiSettings(settings.data_dir)
+    # -- AI book tools (translate, fix OCR, modernize) with the user's own provider keys ----------------------
 
     @app.get("/api/ai/providers")
-    def ai_providers(user: dict = Depends(writer)) -> dict:
-        return {"providers": ai_settings().public()}
+    def ai_providers(user: dict = Depends(reader)) -> dict:
+        return {"providers": key_store(user).public()}
 
     @app.post("/api/ai/providers")
     async def save_ai_providers(request: Request, user: dict = Depends(writer)) -> dict:
-        store = ai_settings()
+        store = key_store(user)
         body = await request.json()
-        if not isinstance(body, dict):
+        if not isinstance(body, dict) or len(body) > 20:
             raise HTTPException(400, "Expected an object of providers")
-        store.save({k: v for k, v in body.items() if isinstance(v, dict)})
+        try:
+            store.save({k: v for k, v in body.items() if isinstance(v, dict)})
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from None
+        changed = sorted(k for k, v in body.items() if isinstance(v, dict) and "key" in v)
+        if changed:
+            auth.audit(request, user, "ai.keys", target=",".join(changed)[:200])
+        return {"providers": store.public()}
+
+    @app.delete("/api/ai/providers/{provider_id}/key")
+    def delete_ai_key(provider_id: str, request: Request, user: dict = Depends(writer)) -> dict:
+        store = key_store(user)
+        store.save({provider_id: {"key": ""}})
+        auth.audit(request, user, "ai.key_removed", target=provider_id[:40])
         return {"providers": store.public()}
 
     @app.post("/api/ai/providers/{provider_id}/test")
-    def test_ai_provider(provider_id: str, task: str = "translate", user: dict = Depends(writer)) -> dict:
-        from ..ai import BY_ID, ProviderUnavailable
-        store = ai_settings()
-        if provider_id not in BY_ID or task not in ("translate", "ocrfix", "modernize"):
+    def test_ai_provider(provider_id: str, request: Request, task: str = "translate", user: dict = Depends(writer)) -> dict:
+        from ..ai import ProviderUnavailable
+        store = key_store(user)
+        if provider_id not in store.providers or task not in ("translate", "ocrfix", "modernize"):
             raise HTTPException(404, "No such provider")
+        if settings.server:
+            ok, wait = limiter.allow("aitest", user["id"])
+            if not ok:
+                raise HTTPException(429, f"Please wait {wait} seconds before testing again")
         try:
             client = store.client(provider_id, task)
-            text = client.chat("Translate the user's text into Hebrew. Output only the translation.", "Good morning, my friend.", max_tokens=60)
+            text = client.chat("Translate the user's text into Hebrew. Output only the translation.", "Good morning, my friend.",
+                               max_tokens=60, quick=True)
         except ProviderUnavailable as exc:
+            if exc.kind == "quota":
+                return {"ok": True, "message": f"The key works, but its usage limit is reached right now ({exc}).",
+                        "resume_at": exc.resume_at}
             return {"ok": False, "message": str(exc)}
-        return {"ok": bool(text), "message": f"{client.label} answered: {text[:80]}", "model": client.model}
+        return {"ok": bool(text), "message": f"It works: {client.label} answered “{text[:80]}”", "model": client.model}
 
     def start_ai_job(job_id: str, task: str, body: AiJobBody, request: Request, user: dict) -> dict:
-        if settings.server:
+        if not ai_for(user):
             raise HTTPException(404, "Not found")
         source = owned(job_id, user)
         if source.kind not in ("pdf", "epub") or source.status != "done" or not library.epub_path(source).is_file():
@@ -627,15 +700,28 @@ def create_app(data_dir: Path | None = None, settings: Settings | None = None, s
             raise HTTPException(400, "OCR correction is for Hebrew books")
         if task == "modernize" and not hebrew:
             raise HTTPException(400, "Modernizing is for Hebrew books")
-        from ..ai import BY_ID
-        providers = [p for p in body.providers if p in BY_ID]
+        store = key_store(user)
+        providers = [p for p in dict.fromkeys(body.providers) if p in store.providers]
+        if settings.server:
+            providers = [p for p in providers if has_key(user, p)]
         if not providers:
-            raise HTTPException(400, "Choose at least one provider")
+            raise HTTPException(400, "Add an API key first (AI keys), then choose it here")
+        if settings.server and user["role"] != "admin":
+            since = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+            ai_today = sum(1 for j in library.list(user["id"]) if j.created >= since and (j.options or {}).get("operation") in ("translate", "ocrfix", "modernize"))
+            if ai_today >= limits.ai_jobs_per_day:
+                raise HTTPException(429, f"You reached today's limit of {limits.ai_jobs_per_day} AI jobs. Please come back tomorrow.")
+            if library.waiting(user["id"]) >= limits.max_waiting_jobs:
+                raise HTTPException(429, f"You already have {limits.max_waiting_jobs} books waiting or in progress. Please wait for them to finish.")
+            if library.storage_used(user["id"]) >= limits.max_storage_mb * CHUNK:
+                raise HTTPException(413, "Your storage is full. Delete some books to make room.")
         base = source.title or Path(source.filename).stem
         suffix = {"translate": "(Hebrew)", "ocrfix": "(OCR fixed)", "modernize": "(modern Hebrew)"}[task]
         options = {"operation": task, "providers": providers, "notes": body.notes.strip(), "source": source.id,
-                   "title": body.title.strip() if task == "translate" else source.title, "author": source.authors}
-        job = library.create(user["id"], f"{base} {suffix}.epub", options, review=False, kind="epub")
+                   "title": body.title.strip() if task == "translate" else source.title, "author": source.authors,
+                   "auto_resume": body.auto_resume}
+        job = library.create(user["id"], f"{base} {suffix}.epub", options, review=False, kind="epub",
+                             ip=network(request) if settings.server else "")
         job.title = body.title.strip() or f"{base} {suffix}"
         job.authors, job.language = source.authors, "he"
         shutil.copyfile(library.epub_path(source), library.input_path(job))
@@ -664,10 +750,12 @@ def create_app(data_dir: Path | None = None, settings: Settings | None = None, s
         continues from its cached paragraphs the same way."""
         job = owned(job_id, user)
         operation = (job.options or {}).get("operation")
-        if operation in ("translate", "ocrfix", "modernize") and not settings.server:
+        if operation in ("translate", "ocrfix", "modernize"):
+            if not ai_for(user):
+                raise HTTPException(404, "Not found")
             if job.status != "failed":
                 raise HTTPException(409, "Only a job that failed can be tried again")
-            db.update_job(job.id, status="queued", pending=operation, worker="", error="", attempts=0)
+            db.update_job(job.id, status="queued", pending=operation, worker="", error="", attempts=0, resume_at=None, notice="")
             auth.audit(request, user, "job.retry", target=job.id)
             return public(library.get(job.id))
         if not audiobooks_for(user):
@@ -675,8 +763,47 @@ def create_app(data_dir: Path | None = None, settings: Settings | None = None, s
         if job.kind != "audio" or job.status != "failed":
             raise HTTPException(409, "Only an audiobook that failed can be tried again")
         pending = "speak" if library.script_path(job).is_file() else "prepare"
-        db.update_job(job.id, status="queued", pending=pending, worker="", error="", attempts=0, speed=None)
+        db.update_job(job.id, status="queued", pending=pending, worker="", error="", attempts=0, speed=None, resume_at=None, notice="")
         auth.audit(request, user, "job.retry", target=job.id)
+        return public(library.get(job.id))
+
+    def resumable(job: Job, user: dict) -> str:
+        """What a job stopped or held by a usage limit does when it continues: its AI tool, or reading aloud."""
+        operation = (job.options or {}).get("operation")
+        if operation in ("translate", "ocrfix", "modernize") and ai_for(user):
+            return operation
+        if job.kind == "audio" and (job.options or {}).get("engine") in audiobook_engines(user):
+            return "speak" if library.script_path(job).is_file() else "prepare"
+        raise HTTPException(404, "Not found")
+
+    @app.post("/api/jobs/{job_id}/resume")
+    def resume_job(job_id: str, body: ResumeBody, request: Request, user: dict = Depends(writer)) -> dict:
+        """A job a usage limit stopped: continue now, or on its own when the limit resets (the time the provider
+        gave, kept in resume_at). A job already waiting for the reset can be started now instead."""
+        job = owned(job_id, user)
+        pending = resumable(job, user)
+        now = time.time()
+        if job.status == "queued" and job.resume_at:
+            if body.when == "now":
+                db.update_job(job.id, resume_at=None, notice="")
+        elif job.status == "failed":
+            later = body.when == "reset" and job.resume_at and job.resume_at > now
+            db.update_job(job.id, status="queued", pending=pending, worker="", error="", attempts=0, speed=None,
+                          resume_at=job.resume_at if later else None, notice=job.error if later else "")
+        else:
+            raise HTTPException(409, "This book is not waiting for a usage limit")
+        auth.audit(request, user, "job.resume", target=job.id, when=body.when)
+        return public(library.get(job.id))
+
+    @app.post("/api/jobs/{job_id}/hold")
+    def hold_job(job_id: str, request: Request, user: dict = Depends(writer)) -> dict:
+        """Don't continue a job waiting for a usage limit on its own: it stops, and can be continued by hand."""
+        job = owned(job_id, user)
+        resumable(job, user)
+        if job.status != "queued" or not job.resume_at:
+            raise HTTPException(409, "This book is not waiting for a usage limit")
+        db.update_job(job.id, status="failed", pending=None, error=job.notice or "Stopped", notice="")
+        auth.audit(request, user, "job.hold", target=job.id)
         return public(library.get(job.id))
 
     @app.post("/api/jobs/{job_id}/details")
@@ -730,7 +857,9 @@ def create_app(data_dir: Path | None = None, settings: Settings | None = None, s
 
     if settings.server:
         app.include_router(admin_api.router(settings, db, library, auth, quota))
-    app.include_router(voice_api.router(settings, db, library, auth, limiter))
+        if cipher is not None:
+            app.include_router(aiapi.router(settings, db, library, auth, limiter, keys_for))
+    app.include_router(voice_api.router(settings, db, library, auth, limiter, keys_for))
     if not settings.server:
         # The book library: Google Drive's "Kindle Books" folder kept in step with the Kindle (shelf.py).
         from . import shelf as shelf_api

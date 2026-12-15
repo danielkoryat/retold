@@ -71,6 +71,7 @@ class RateLimiter:
         "read": (600, 60),       # reads (polling the library) per user
         "anonymous": (120, 60),  # requests per IP before signing in
         "guest": (10, 3600),     # attempts to start a guest library per network
+        "aitest": (10, 600),     # tests of an AI provider key per user (each is a request to the provider)
     }
 
     def __init__(self) -> None:
@@ -132,10 +133,10 @@ class SecurityMiddleware(BaseHTTPMiddleware):
 
     async def dispatch(self, request: Request, call_next) -> Response:
         request.state.request_id = secrets.token_hex(8)
-        # The voice worker's API (/api/voice/) is not used by browsers and sends no cookies: it signs each
+        # The voice and AI workers' APIs (/api/voice/, /api/ai-worker/) are not used by browsers and sends no cookies: it signs each
         # request with a token instead, so a cross-site request has nothing to ride on.
         path = request.url.path
-        if request.method not in self.SAFE_METHODS and path.startswith(("/api/", "/auth/logout")) and not path.startswith("/api/voice/"):
+        if request.method not in self.SAFE_METHODS and path.startswith(("/api/", "/auth/logout")) and not path.startswith(("/api/voice/", "/api/ai-worker/")):
             origin = request.headers.get("origin") or _origin_of(request.headers.get("referer", ""))
             # Browsers always say where a cross-site request comes from. With neither header the request is
             # not from a browser (a script on this computer): fine locally, refused on the public server.

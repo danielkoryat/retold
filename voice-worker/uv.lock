@@ -1295,6 +1295,7 @@ dependencies = [
     { name = "renikud-plus" },
     { name = "soundfile" },
     { name = "soxr" },
+    { name = "tzdata" },
 ]
 
 [package.optional-dependencies]
@@ -1330,6 +1331,7 @@ requires-dist = [
     { name = "torch", marker = "sys_platform != 'darwin' and extra == 'chatterbox'", specifier = "==2.6.0", index = "https://download.pytorch.org/whl/cu124" },
     { name = "torchaudio", marker = "sys_platform == 'darwin' and extra == 'chatterbox'", specifier = "==2.6.0" },
     { name = "torchaudio", marker = "sys_platform != 'darwin' and extra == 'chatterbox'", specifier = "==2.6.0", index = "https://download.pytorch.org/whl/cu124" },
+    { name = "tzdata" },
 ]
 provides-extras = ["chatterbox"]
 

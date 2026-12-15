@@ -1,6 +1,7 @@
-# Translating, fixing and modernizing books with AI (local app)
+# Translating, fixing and modernizing books with AI
 
-Three actions on finished books in the local app:
+Three actions on finished books, in the local app and on the public site (signed in with Google, with the user's
+own API key; see [On the public site](#on-the-public-site)):
 
 * **Translate to Hebrew** (books that are not in Hebrew): a new Hebrew edition with the book's chapters, formatting
   (italics, links, anchors), contents and cover; right-to-left and Kindle-ready.
@@ -49,9 +50,46 @@ Tested on an OCR'd 1990s translation of *The Prince* (with scrambled word order)
 * MiniMax M3.1, Inkling 2 Small: changed too little. Mistral Large 4 on NVIDIA did not answer; Step-5 spent its whole
   answer thinking.
 
-Keys are stored only in `data/ai-providers.json` on this computer, are sent only to their own provider, and are never
-returned by the app's API (the settings show the last four characters). A model left at its default is not stored, so
-a better default reaches existing settings.
+In the local app keys are stored only in `data/ai-providers.json` on this computer, are sent only to their own
+provider, and are never returned by the app's API (the settings show the last four characters). A model left at its
+default is not stored, so a better default reaches existing settings.
+
+## On the public site
+
+Everyone signed in with Google (not guests) can use the three tools, and Gemini's audiobook voices, with **their own
+API key**: the site pays for no AI. **AI keys** (top bar, or the button in the tool's dialog) lists the providers
+(not Ollama) with each one's free tier, a link to the page where its key is made, the steps, a field to paste the key,
+**Save and test** (one short request) and **Remove key**. Google AI Studio comes first: one free key covers the tools
+and the Gemini voices.
+
+* **Keys** are kept in the database encrypted with AES-GCM under `PDF2EPUB_KEY_SECRET` (`web/keys.py`), bound to the
+  user and provider; the browser only ever gets the last four characters back. A key is decrypted for a test the user
+  asks for, and to hand it with that user's job to the worker that runs it.
+* **The `ai` container** (`web/aiworker.py`) runs the jobs. It reaches the internet but has no access to the data
+  volume; it calls the site's AI worker API (`web/aiapi.py`) with `PDF2EPUB_AI_TOKEN`, claims a job and gets that book,
+  its paragraph cache and its owner's keys for the providers the job names. Each book runs in a child process that
+  gets the keys over stdin and not the token. The new EPUB is uploaded and checked by the sandboxed conversion worker
+  (the `finalize` action) before it can be downloaded. Three books at a time; they mostly wait for the providers.
+* **Limits**: `PDF2EPUB_AI_JOBS_PER_DAY` (default 5) new jobs a day per user, plus the usual waiting-jobs and storage
+  limits.
+
+## Usage limits and continuing later
+
+A short rate limit (up to 2 minutes) is waited out. A limit that lasts, such as a free tier's daily or monthly
+quota, or a provider that stays down, stops the run once every provider in the job's list has given up, and the job
+**pauses until the limit resets** instead of failing. The reset time is what the provider says (`Retry-After`,
+`X-RateLimit-Reset`, Google's "retry in 4h45m" or `retryDelay`), else its usual rule (`reset` in the catalogue):
+Google's day ends at midnight Pacific time, OpenRouter's at midnight UTC, Cohere's trial and Mistral's free plan
+count by the month.
+
+* With **"If a usage limit is reached, continue on its own when it resets"** (on by default in the dialog) the job
+  waits in the queue (`resume_at`) and the card says when it continues, with **Try now** and **Don't continue on its
+  own**.
+* Without it the job stops, and the card suggests the reset time: **Continue at 09:05 tomorrow** schedules it,
+  **Try again now** runs it at once.
+
+Either way it continues from its cached paragraphs. Gemini's voices do the same: when the day's requests are used
+up the voice worker hands the book back with the reset time, so it reads other people's books meanwhile.
 
 ## How the text is kept faithful
 
@@ -83,6 +121,7 @@ Finished paragraphs are cached in the job's folder (`translate-cache.json` / `oc
 `modernize-cache.json`): a job stopped by a restart continues by itself, and a job that failed (every provider out of
 quota) continues with **Try again**.
 
-Code: `src/pdf2epub/ai.py` (providers, settings, fallback), `src/pdf2epub/bookai.py` (the engine), the `translate`,
-`ocrfix` and `modernize` actions in `web/worker.py` (their own worker thread, so a long job does not hold up
-conversions).
+Code: `src/pdf2epub/ai.py` (providers, key stores, limits, fallback), `src/pdf2epub/bookai.py` (the engine), the
+`translate`, `ocrfix` and `modernize` actions in `web/worker.py` (the local app's own worker thread, so a long job
+does not hold up conversions), `web/keys.py`, `web/aiapi.py` and `web/aiworker.py` (the public site), and
+`jobs.pause_job` (waiting for a reset).

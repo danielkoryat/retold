@@ -82,5 +82,8 @@ class Client:
         self._call("POST", f"/api/voice/jobs/{job_id}/finish",
                    json={"parts": parts, "sha256": digest.hexdigest(), "seconds": seconds, "chapters": chapters})
 
+    def pause(self, job_id: str, resume_at: float, message: str) -> None:
+        self._call("POST", f"/api/voice/jobs/{job_id}/pause", json={"resume_at": resume_at, "message": message[:500]})
+
     def fail(self, job_id: str, message: str) -> None:
         self._call("POST", f"/api/voice/jobs/{job_id}/fail", json={"message": message[:500]})

@@ -107,6 +107,8 @@ def run_action(settings: Settings, db: Database, library: Library, job_id: str) 
     try:
         if action in ("translate", "ocrfix", "modernize"):
             _run_ai(settings, library, db, job, reporter, action)
+        elif action == "finalize":
+            _finalize_ai(library, db, job, reporter)  # an EPUB the public site's AI worker made
         elif job.kind == "audio":
             _prepare_audio(settings, library, db, job, reporter)  # the voices are made elsewhere (voice.py)
         elif job.kind == "epub":
@@ -281,13 +283,14 @@ def _run_ai(settings: Settings, library: Library, db: Database, job: Job, report
     Finished paragraphs are cached in the job's folder, so trying again continues where it stopped."""
     from ..ai import AiSettings, ProviderChain, ProviderUnavailable
     from ..bookai import run
+    from .jobs import pause_job
 
     started = time.monotonic()
     o = job.options
     try:
         chain = ProviderChain(AiSettings(settings.data_dir), list(o.get("providers") or []), task)
     except ProviderUnavailable as exc:
-        raise JobFailed(str(exc)) from None
+        raise JobFailed(f"{exc}. Add the key in AI keys, then press Try again.") from None
     for note in chain.skipped:
         log.warning("Skipped: %s", note)
     log.info("Using %s", ", ".join(f"{c.label} ({c.model})" for c in chain.clients))
@@ -298,22 +301,40 @@ def _run_ai(settings: Settings, library: Library, db: Database, job: Job, report
                            notes=o.get("notes", ""), title=(o.get("title") or "").strip(), authors=authors,
                            progress=lambda done, total: reporter.progress(task, done, total))
     except ProviderUnavailable as exc:
+        if exc.kind in ("quota", "outage"):
+            reporter.flush(force=True)
+            outcome = pause_job(db, job, exc.resume_at, str(exc))
+            log.info("Paused (%s): %s", outcome, exc)
+            return
         raise JobFailed(f"{exc}. The finished paragraphs are kept: press Try again later, or add another provider.") from None
     out = library.epub_path(job)
     out.write_bytes(data)
+    _finish_ai(library, db, job, reporter, task, result.as_dict(), round(time.monotonic() - started, 1))
+
+
+def _finalize_ai(library: Library, db: Database, job: Job, reporter: _Reporter) -> None:
+    """Check the EPUB the AI worker uploaded (EPUBCheck, its title and contents), then the job is done."""
+    reporter.progress("finalize", 0, 1)
+    report = job.report or {}
+    _finish_ai(library, db, job, reporter, (job.options or {}).get("operation", ""), report.get("ai") or {},
+               report.get("seconds", 0.0))
+
+
+def _finish_ai(library: Library, db: Database, job: Job, reporter: _Reporter, task: str, summary: dict, seconds: float) -> None:
+    out = library.epub_path(job)
+    data = out.read_bytes()
     check = check_epub(out)
     info = inspect_epub(data)
-    summary = result.as_dict()
     if task == "translate":
-        log.info("Translated %d paragraphs; %d flagged for a look", summary["changed"], len(summary["flagged"]))
+        log.info("Translated %d paragraphs; %d flagged for a look", summary.get("changed", 0), len(summary.get("flagged") or []))
     elif task == "modernize":
-        log.info("Modernized %d of %d paragraphs; %d flagged for a look", summary["changed"], summary["paragraphs"],
-                 len(summary["flagged"]))
+        log.info("Modernized %d of %d paragraphs; %d flagged for a look", summary.get("changed", 0), summary.get("paragraphs", 0),
+                 len(summary.get("flagged") or []))
     else:
-        log.info("Corrected %d of %d paragraphs", summary["changed"], summary["paragraphs"])
+        log.info("Corrected %d of %d paragraphs", summary.get("changed", 0), summary.get("paragraphs", 0))
     report = {
         "changes": [], "size": out.stat().st_size, "toc_entries": info.toc_entries, "remaining": [],
-        "seconds": round(time.monotonic() - started, 1), "ai": summary,
+        "seconds": seconds, "ai": summary,
         "validation": None if check is None else {"ok": check.ok, "errors": check.errors[:20], "warnings": len(check.warnings)},
     }
     reporter.flush(force=True)
@@ -375,7 +396,7 @@ def _prepare_audio(settings: Settings, library: Library, db: Database, job: Job,
 
 class Worker:
     def __init__(self, settings: Settings, db: Database, library: Library, isolate: bool, name: str = "",
-                 actions: tuple[str, ...] = ("prepare", "build")):
+                 actions: tuple[str, ...] = ("prepare", "build", "finalize")):
         self.settings = settings
         self.actions = actions  # the AI jobs (translate, ocrfix, modernize) get their own worker, so a long one does not block conversions
         self.db = db

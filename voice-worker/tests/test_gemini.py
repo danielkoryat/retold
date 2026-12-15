@@ -156,3 +156,53 @@ def test_first_narrators_keep_their_direction_others_follow_the_genre(tmp_path, 
     assert engine.style("he", "sulafat").endswith(gemini.GENRE_DIRECTION["nonfiction"])
     engine.genre = "poetry"  # unknown: the neutral direction
     assert engine.style("en", "narrator-m2") == f"{gemini.NARRATION['en']} {gemini.GENRE_DIRECTION['']}"
+
+
+def test_reading_a_job_a_daily_limit_pauses_the_job(tmp_path, monkeypatch):
+    """Reading a job, a limit that lasts hours is not waited out: the site holds the book until the reset."""
+    from pdf2epub_voice.engines import Paused
+
+    message = "Rate limit exceeded (limit: 10 requests per day on Free Tier). Please retry in 4h45m50s."
+    answers = [httpx.Response(429, json={"error": {"message": message}})]
+    now = lambda: dt.datetime(2026, 12, 3, 12, 0, tzinfo=dt.timezone.utc)
+    engine, slept, _, _ = _engine(tmp_path, monkeypatch, lambda request: answers.pop(0), now=now)
+    engine.pause_long = True
+    with pytest.raises(Paused) as info:
+        engine.synthesize(TEXT, "he", "kore", 1.0, "standard")
+    assert info.value.resume_at == now().timestamp() + 4 * 3600 + 45 * 60 + 50 + 60
+    assert not slept  # the worker is free for other books
+
+
+def test_a_short_limit_is_still_waited_out_when_reading_a_job(tmp_path, monkeypatch):
+    answers = [httpx.Response(429, json={"error": {"message": "slow down", "details": [{"retryDelay": "30s"}]}}), _audio_answer(2.5)]
+    engine, slept, _, _ = _engine(tmp_path, monkeypatch, lambda request: answers.pop(0))
+    engine.pause_long = True
+    engine.synthesize(TEXT, "he", "kore", 1.0, "standard")
+    assert sum(slept) == 32
+
+
+def test_the_jobs_own_key_is_used_and_keeps_its_own_voices(tmp_path, monkeypatch):
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.setattr(gemini, "credential", lambda *a: "")
+    seen = []
+
+    def handler(request):
+        seen.append(request.headers["x-goog-api-key"])
+        return _audio_answer(2.5)
+
+    engine = gemini.GeminiEngine(tmp_path, http=httpx.Client(transport=httpx.MockTransport(handler)), key="owners-own-key-123")
+    engine.synthesize(TEXT, "he", "kore", 1.0, "standard")
+    assert seen == ["owners-own-key-123"] and engine.voices_file.startswith("voices-")
+    with pytest.raises(RuntimeError, match="No Google AI Studio key"):
+        gemini.GeminiEngine(tmp_path)
+
+
+def test_this_computers_own_key_comes_before_the_jobs(tmp_path, monkeypatch):
+    from pdf2epub_voice import engines
+
+    monkeypatch.setenv("GEMINI_API_KEY", "this-computers-key")
+    pool = engines.Engines(tmp_path, ["gemini"])
+    assert pool.get("gemini", key="owners-own-key-123").key == "this-computers-key"
+    monkeypatch.delenv("GEMINI_API_KEY")
+    monkeypatch.setattr("pdf2epub_voice.deepdub_credentials.credential", lambda *a: "")
+    assert pool.get("gemini", key="owners-own-key-123").key == "owners-own-key-123"

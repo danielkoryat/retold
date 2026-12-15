@@ -82,7 +82,7 @@ def _gpu() -> str:
 
 def cmd_run(args: argparse.Namespace) -> int:
     from .client import AuthError, Client, Gone
-    from .engines import Engines, installed
+    from .engines import Engines, Paused, installed
     from .keepawake import keep_awake
     from .reader import Reader, Speeds
 
@@ -123,6 +123,12 @@ def cmd_run(args: argparse.Namespace) -> int:
                 reader.read(job)
         except Gone:
             log.info("Job %s is gone", job["id"])
+        except Paused as exc:  # a usage limit lasting hours: the site holds the book until it resets
+            log.info("Job %s paused: %s", job["id"], exc.message)
+            try:
+                client.pause(job["id"], exc.resume_at, exc.message)
+            except Exception:  # noqa: BLE001 -- the site will notice the silence and queue the job again
+                log.warning("Could not report the pause")
         except Exception as exc:  # noqa: BLE001 -- the engine failed on this book: tell the site
             log.exception("Job %s failed", job["id"])
             try:

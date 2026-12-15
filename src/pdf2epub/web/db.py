@@ -187,9 +187,25 @@ CREATE TABLE IF NOT EXISTS sync_runs (
 );
 """
 
-MIGRATIONS = [_V1, _V2, _V3, _V4, _V5, _V6]
+# AI tools and audiobooks with the user's own API keys: the keys (encrypted, see keys.py), and jobs that wait for a
+# provider's usage limit to reset.
+_V7 = """
+ALTER TABLE jobs ADD COLUMN resume_at REAL;                -- queued: not before this time; failed: when it could continue
+ALTER TABLE jobs ADD COLUMN notice TEXT NOT NULL DEFAULT '';  -- why a queued job is waiting (a usage limit)
+CREATE TABLE IF NOT EXISTS user_keys (
+    user_id  TEXT NOT NULL,
+    provider TEXT NOT NULL,
+    secret   TEXT NOT NULL DEFAULT '',     -- the API key, encrypted (keys.py); never sent back to the browser
+    hint     TEXT NOT NULL DEFAULT '',     -- its last four characters
+    models   TEXT NOT NULL DEFAULT '{}',   -- task -> model, where the user chose one
+    updated  REAL NOT NULL,
+    PRIMARY KEY (user_id, provider)
+);
+"""
 
-_JSON_FIELDS = ("options", "summary", "report", "edits", "log", "details", "engines", "info")
+MIGRATIONS = [_V1, _V2, _V3, _V4, _V5, _V6, _V7]
+
+_JSON_FIELDS = ("options", "summary", "report", "edits", "log", "details", "engines", "info", "models")
 _AUDIT_FIELDS = ("ts", "user_id", "email", "ip", "country", "user_agent", "action", "target", "outcome", "details", "prev_hash")
 
 
@@ -295,22 +311,25 @@ class Database:
         self,
         worker: str,
         kinds: tuple[str, ...] = ("pdf", "epub", "audio"),
-        actions: tuple[str, ...] = ("prepare", "build"),
+        actions: tuple[str, ...] = ("prepare", "build", "finalize"),
         engines: tuple[str, ...] | None = None,
     ) -> dict[str, Any] | None:
         """Atomically hand the next pending job to a worker. Users without a job in progress go first, so one
         person's queue cannot hold everybody else up; within that, oldest first. The server's worker takes the
-        'prepare' and 'build' actions; a voice worker takes 'speak' for the voice engines it has."""
+        'prepare', 'build' and 'finalize' actions; a voice worker takes 'speak' for the voice engines it has, the
+        AI worker the AI tools' actions. A job waiting for a usage limit to reset (resume_at) is not handed out before."""
         where = [f"j.kind IN ({','.join('?' for _ in kinds)})", f"j.pending IN ({','.join('?' for _ in actions)})"]
         params: list[Any] = [*kinds, *actions]
         if engines is not None:
             where.append(f"json_extract(j.options, '$.engine') IN ({','.join('?' for _ in engines) or 'NULL'})")
             params += engines
         now = time.time()
+        where.append("(j.resume_at IS NULL OR j.resume_at <= ?)")  # waiting for a usage limit to reset
+        params.append(now)
         with self._lock:
             row = self._conn.execute(
                 f"""UPDATE jobs SET status=CASE pending WHEN 'prepare' THEN 'preparing' ELSE 'building' END,
-                        worker=?, claimed_at=?, heartbeat=?, attempts=attempts+1, speed=NULL, updated=?
+                        worker=?, claimed_at=?, heartbeat=?, attempts=attempts+1, speed=NULL, resume_at=NULL, notice='', updated=?
                     WHERE id=(SELECT j.id FROM jobs j WHERE j.status='queued' AND {' AND '.join(where)}
                               ORDER BY EXISTS(SELECT 1 FROM jobs r WHERE r.owner_id=j.owner_id AND r.status IN ('preparing','building')),
                                        j.updated LIMIT 1)
@@ -356,6 +375,26 @@ class Database:
 
     def voice_workers(self) -> list[dict[str, Any]]:
         return self.query("SELECT * FROM voice_workers ORDER BY last_seen DESC")
+
+    # -- the users' own API keys (encrypted by keys.KeyCipher before they get here) ---------------------------
+
+    def user_keys(self, user_id: str) -> list[dict[str, Any]]:
+        return self.query("SELECT * FROM user_keys WHERE user_id=?", (user_id,))
+
+    def save_user_key(self, user_id: str, provider: str, **fields: Any) -> None:
+        """Insert or update one provider's entry; fields: secret, hint, models."""
+        data = self._encode({"secret": "", "hint": "", "models": {}, **fields})
+        current = self.one("SELECT * FROM user_keys WHERE user_id=? AND provider=?", (user_id, provider))
+        if current:
+            data = {**self._encode(current), **self._encode(fields)}
+        self.execute(
+            """INSERT INTO user_keys (user_id, provider, secret, hint, models, updated) VALUES (?, ?, ?, ?, ?, ?)
+               ON CONFLICT(user_id, provider) DO UPDATE SET secret=excluded.secret, hint=excluded.hint,
+                   models=excluded.models, updated=excluded.updated""",
+            (user_id, provider, data["secret"], data["hint"], data["models"], time.time()))
+
+    def delete_user_key(self, user_id: str, provider: str) -> None:
+        self.execute("DELETE FROM user_keys WHERE user_id=? AND provider=?", (user_id, provider))
 
     # -- users and sessions --------------------------------------------------------------------------------
 
