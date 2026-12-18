@@ -25,6 +25,8 @@ dependencies = [
 ]
 
 [project.scripts]
+retold = "pdf2epub.cli:main"
+retold-web = "pdf2epub.web.server:main"
 pdf2epub = "pdf2epub.cli:main"
 pdf2epub-web = "pdf2epub.web.server:main"
 pdf2epub-worker = "pdf2epub.web.worker:main"

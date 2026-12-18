@@ -308,12 +308,12 @@ form.addEventListener("submit", e => {
     bar.classList.add("hidden");
     bar.firstElementChild.style.width = "0";
     if (xhr.status >= 200 && xhr.status < 300) {
-      track("book_uploaded", { kind: /\.epub$/i.test(chosen.name) ? "epub" : "pdf", size_mb: Math.round(chosen.size / 1048576), review: form.review.checked });
+      track("book_uploaded", { kind: /\.epub$/i.test(chosen.name) ? "epub" : "pdf", size_mb: Math.round(chosen.size / 1048576), review: form.review.checked, tool: INTENT || "" });
+      try { if (INTENT && INTENT !== "ebook") setNextStep(JSON.parse(xhr.responseText).id, INTENT); } catch { /* the book is still there */ }
       chosen = null;
       form.reset();
       drop.classList.remove("has-file");
-      $("#drop-title").textContent = "Drop a PDF or EPUB here";
-      $("#drop-sub").textContent = "Born-digital or scanned · Hebrew, English and other languages";
+      chooseTool(null);
       refreshJobs();
     } else {
       let msg = "Upload failed";
@@ -325,6 +325,216 @@ form.addEventListener("submit", e => {
   xhr.onerror = () => { bar.classList.add("hidden"); alertMessage("Upload failed: is the server still running?"); $("#convert").disabled = false; };
   xhr.send(data);
 });
+
+/* ---------------------------------------------------------------- tools: what to do with the book
+
+   Choosing a tool first (Translate, Fix, Audiobook, E-book) sets up the upload for it. The book is made into an
+   e-book as usual (without the review step for the AI tools), and when it is ready the tool's dialog opens by itself.
+   The chosen next step is kept in this browser per book, so it survives a reload. */
+
+let INTENT = null;
+const TOOL_TEXT = {
+  translate: ["Drop the book to translate", "A PDF or EPUB in English or another language"],
+  ocrfix: ["Drop the scanned Hebrew book", "A PDF or EPUB · we fix its scanning errors next"],
+  audiobook: ["Drop the book to listen to", "A Hebrew or English PDF or EPUB"],
+  ebook: ["Drop a PDF or EPUB here", "PDFs become clean EPUBs, scanned ones too · EPUBs are repaired"],
+};
+const DEFAULT_DROP = ["Drop a PDF or EPUB here", "Born-digital or scanned · Hebrew, English and other languages"];
+const TOOL_NAMES = { translate: "Translate to Hebrew", ocrfix: "Fix a scanned book", audiobook: "Make an audiobook", ebook: "Make an e-book" };
+
+const nextSteps = () => { try { return JSON.parse(localStorage.getItem("retold-next") || "{}"); } catch { return {}; } };
+function setNextStep(jobId, tool) {
+  const all = nextSteps();
+  if (tool) all[jobId] = tool; else delete all[jobId];
+  try { localStorage.setItem("retold-next", JSON.stringify(all)); } catch { /* private mode: the buttons still work */ }
+}
+
+function toolNeedsSignIn(tool) {
+  return tool !== "ebook" && needsSignIn() && INFO.ai;
+}
+
+function chooseTool(tool) {
+  INTENT = tool;
+  for (const card of document.querySelectorAll(".tool")) card.classList.toggle("selected", card.dataset.tool === tool);
+  const [title, sub] = tool ? TOOL_TEXT[tool] : DEFAULT_DROP;
+  if (!chosen) { $("#drop-title").textContent = title; $("#drop-sub").textContent = sub; }
+  const intent = $("#intent");
+  intent.textContent = tool ? TOOL_NAMES[tool] : "";
+  intent.classList.toggle("hidden", !tool);
+  // The AI tools start from a finished e-book, so they skip the chapter review; it stays available on the book.
+  form.review.checked = !tool || tool === "ebook";
+}
+
+for (const card of document.querySelectorAll(".tool")) {
+  card.addEventListener("click", () => {
+    const tool = card.dataset.tool;
+    if (toolNeedsSignIn(tool)) { openSignIn(); return; }
+    if (tool !== "ebook" && !aiTools() && !(tool === "audiobook" && ME?.audiobooks)) {
+      alertMessage("This tool is not available on this site.");
+      return;
+    }
+    track("tool_chosen", { tool });
+    chooseTool(tool);
+    $("#upload").scrollIntoView({ behavior: "smooth", block: "center" });
+    if (!chosen) fileInput.click();
+  });
+}
+
+// A book made for a tool is ready: open that tool's dialog once.
+function runNextSteps() {
+  const all = nextSteps();
+  for (const [jobId, tool] of Object.entries(all)) {
+    const job = allJobs.find(j => j.id === jobId);
+    if (!job) { if (allJobs.length) setNextStep(jobId, null); continue; }
+    if (job.status === "failed") { setNextStep(jobId, null); continue; }
+    if (job.status !== "done") continue;
+    if (document.querySelector("dialog[open]")) return; // wait until the person closes what they are doing
+    setNextStep(jobId, null);
+    const hebrew = ["he", "iw"].includes((job.language || "").split("-")[0]);
+    if (tool === "audiobook") {
+      if (ME?.audiobooks) openAudiobook(job);
+    } else if (aiTools()) {
+      openAiJob(job, tool === "translate" ? (hebrew ? "ocrfix" : "translate") : (hebrew ? "ocrfix" : "translate"));
+    }
+    return;
+  }
+}
+
+/* The AI status line on the home page: how to connect, or what is connected. */
+
+async function renderAiBanner() {
+  const box = $("#ai-banner");
+  if (MODE !== "server" && MODE !== "local") { box.classList.add("hidden"); return; }
+  if (needsSignIn()) {
+    if (!INFO.ai) { box.classList.add("hidden"); return; }
+    box.className = "ai-banner";
+    box.replaceChildren(
+      el("span", { class: "ai-banner-icon", "aria-hidden": "true" }, "✦"),
+      el("div", { class: "ai-banner-text" }, el("b", {}, "Sign in to use the AI tools"),
+        el("span", {}, "Translate, fix and narrate books with your own free AI account. Your books and keys stay with you.")),
+      el("a", { class: "button", href: "/auth/login" }, el("button", { type: "button", class: "primary" }, "Sign in with Google")));
+    return;
+  }
+  if (!aiTools()) { box.classList.add("hidden"); return; }
+  try { await loadAiProviders(); } catch { box.classList.add("hidden"); return; }
+  const ready = aiProviders.filter(p => p.ready && p.needs_key);
+  if (ready.length) {
+    box.className = "ai-banner connected";
+    box.replaceChildren(
+      el("span", { class: "ai-banner-icon", "aria-hidden": "true" }, "✓"),
+      el("div", { class: "ai-banner-text" }, el("b", {}, "AI connected"), el("span", {}, ready.map(p => p.label).join(" · "))),
+      el("button", { type: "button", class: "ghost", onclick: () => openAiProviders() }, "Manage"));
+  } else {
+    box.className = "ai-banner";
+    box.replaceChildren(
+      el("span", { class: "ai-banner-icon", "aria-hidden": "true" }, "✦"),
+      el("div", { class: "ai-banner-text" }, el("b", {}, "Connect your free AI to start"),
+        el("span", {}, "One minute, once: it runs on a free account of your own, so there is nothing to pay.")),
+      el("button", { type: "button", class: "primary", onclick: () => openAiProviders() }, "Connect AI"));
+  }
+}
+
+/* One-click OpenRouter (OAuth with PKCE): this browser keeps the verifier; the site exchanges the code for the user's
+   own key and keeps it encrypted. */
+
+const b64url = bytes => btoa(String.fromCharCode(...new Uint8Array(bytes))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+
+async function connectOpenRouter() {
+  const verifier = b64url(crypto.getRandomValues(new Uint8Array(48)));
+  const state = b64url(crypto.getRandomValues(new Uint8Array(16)));
+  const challenge = b64url(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier)));
+  sessionStorage.setItem("or-verifier", verifier);
+  sessionStorage.setItem("or-state", state);
+  track("ai_openrouter_connect");
+  const query = new URLSearchParams({ callback_url: `${location.origin}/?openrouter=1`, code_challenge: challenge,
+    code_challenge_method: "S256", key_label: "Retold", state });
+  location.href = `https://openrouter.ai/auth?${query}`;
+}
+
+// Back from OpenRouter: finish connecting. Returns a message to show, or "" when this was not a return from it.
+async function finishOpenRouter() {
+  const q = new URLSearchParams(location.search);
+  if (!q.has("openrouter")) return "";
+  const verifier = sessionStorage.getItem("or-verifier"), state = sessionStorage.getItem("or-state");
+  sessionStorage.removeItem("or-verifier");
+  sessionStorage.removeItem("or-state");
+  history.replaceState(null, "", "/");
+  const code = q.get("code");
+  if (!code) return "OpenRouter was not connected.";
+  if (!verifier || (q.get("state") && q.get("state") !== state)) return "That OpenRouter sign-in did not start here. Please press Connect OpenRouter again.";
+  try {
+    aiProviders = (await api("/api/ai/openrouter/connect", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ code, code_verifier: verifier }) })).providers;
+    track("ai_openrouter_connected");
+    return "ok";
+  } catch (err) { return err.message; }
+}
+
+/* The quick way to connect: Google AI Studio in three steps (open, create, paste: saved and tested at once), or
+   OpenRouter in one click. Every other provider and the model settings are under "Other providers". */
+
+function renderQuickConnect() {
+  const box = $("#aip-quick");
+  const google = aiProviders.find(p => p.id === "google");
+  const router = aiProviders.find(p => p.id === "openrouter");
+  const cards = [];
+  if (google) {
+    const result = el("p", { class: "small muted qc-result", "aria-live": "polite" });
+    const input = el("input", { type: "password", autocomplete: "off", spellcheck: "false", "aria-label": "Google AI Studio key",
+      placeholder: google.has_key ? "Paste a new key to replace it" : "Paste the key here" });
+    let busy = false;
+    const save = async () => {
+      const key = input.value.trim();
+      if (busy || key.length < 20) return;
+      busy = true;
+      result.textContent = "Saving and checking the key…";
+      result.className = "small muted qc-result";
+      try {
+        aiProviders = (await api("/api/ai/providers", { method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ google: { key } }) })).providers;
+        input.value = "";
+        const r = await api("/api/ai/providers/google/test?task=translate", { method: "POST" });
+        track("ai_key_tested", { provider: "google", ok: r.ok, quick: true });
+        if (r.ok) { renderQuickConnect(); keysChanged(); renderAiBanner(); showAipNote("Google AI Studio is connected. You're ready to go."); return; }
+        result.textContent = r.message;
+        result.className = "small error qc-result";
+      } catch (err) { result.textContent = err.message; result.className = "small error qc-result"; }
+      finally { busy = false; }
+    };
+    input.addEventListener("input", save);
+    const paste = el("button", { type: "button", class: "ghost small", onclick: async () => {
+      try { input.value = (await navigator.clipboard.readText()).trim(); save(); }
+      catch { input.focus(); result.textContent = "Press Ctrl+V (or ⌘V) in the box to paste."; }
+    } }, "Paste");
+    cards.push(el("div", { class: "qc-card" + (google.has_key ? " done" : "") },
+      el("div", { class: "qc-head" }, el("b", {}, "Google AI Studio"),
+        google.has_key ? el("span", { class: "tag ok" }, `Connected ${google.key_hint}`) : el("span", { class: "tag" }, "Recommended · free")),
+      el("p", { class: "small muted" }, "One free key covers translation, OCR fixes and the audiobook voices."),
+      google.has_key ? null : el("ol", { class: "qc-steps" },
+        el("li", {}, el("a", { class: "btn small", href: google.key_url, target: "_blank", rel: "noopener noreferrer" }, "Open Google AI Studio ↗"),
+          el("span", { class: "small muted" }, " and sign in with Google")),
+        el("li", {}, "Press ", el("b", {}, "Create API key"), ", then ", el("b", {}, "Copy")),
+        el("li", {}, "Come back and paste it")),
+      el("div", { class: "qc-paste" }, input, paste),
+      result));
+  }
+  if (router) {
+    cards.push(el("div", { class: "qc-card" + (router.has_key ? " done" : "") },
+      el("div", { class: "qc-head" }, el("b", {}, "OpenRouter"),
+        router.has_key ? el("span", { class: "tag ok" }, `Connected ${router.key_hint}`) : el("span", { class: "tag" }, "One click")),
+      el("p", { class: "small muted" }, "No copying: sign in to OpenRouter and allow Retold. Its free models allow 50 requests a day, so a long book takes a few days."),
+      el("button", { type: "button", class: router.has_key ? "ghost small" : "primary small", onclick: () => connectOpenRouter().catch(err => showAipNote(err.message, true)) },
+        router.has_key ? "Connect again" : "Connect OpenRouter")));
+  }
+  box.replaceChildren(...cards);
+}
+
+function showAipNote(text, bad = false) {
+  const note = $("#aip-note");
+  note.textContent = text;
+  note.className = `notice ${bad ? "bad" : "ok"}`;
+}
+
 
 /* ---------------------------------------------------------------- jobs list */
 
@@ -458,6 +668,7 @@ async function refreshJobs() {
     if (ME?.audiobooks && allJobs.some(j => j.kind === "audio" && (ACTIVE.has(j.status) || !VOICES))) await loadVoices();
     activeKey = allJobs.filter(j => ACTIVE.has(j.status)).map(j => j.id).join();
     renderJobs();
+    runNextSteps();
     if (MODE === "server" && activeKey !== before) await loadMe(); // a job started or settled: pages changed
   } catch (err) {
     if (err.status === 401) return; // signed out: the sign-in screen is showing
@@ -824,9 +1035,12 @@ async function openAiProviders(focus = "") {
   try { await loadAiProviders(); } catch (err) { alert(err.message); return; }
   const server = INFO.mode === "server";
   $("#aip-intro").textContent = server
-    ? "Use your own free API key from one of these providers. Your keys are stored encrypted with your account, used only for your own books, sent only to the provider they belong to, and never shown again. Book text goes to the provider you choose, under its terms. Remove a key at any time."
+    ? "The AI tools run on a free account of your own. Connect one below: your key is stored encrypted, used only for your books, sent only to its own provider and never shown again. Book text goes to the provider you choose, under its terms."
     : "Keys are saved only on this computer (in the app's data folder) and sent only to their own provider. Free tiers have limits; a job uses the next provider in its list when one runs out.";
   $("#aip-error").classList.add("hidden");
+  if (!aipDialog.open) $("#aip-note").classList.add("hidden");
+  renderQuickConnect();
+  $("#aip-more").open = Boolean(focus && !["google", "openrouter"].includes(focus));
   const order = [...aiProviders].sort((a, b) => (b.id === "google") - (a.id === "google"));
   $("#aip-list").replaceChildren(...order.map(p => {
     const result = el("span", { class: "small muted", "aria-live": "polite" });
@@ -896,6 +1110,7 @@ async function saveAiProviders(close = true) {
 
 // Dialogs waiting on a key see it at once.
 async function keysChanged() {
+  renderAiBanner();
   if (aiDialog.open) { renderAiProviderList(new Set(aiProviders.filter(p => p.ready && p.id !== "local" && !(aiTask === "modernize" && p.id === "cohere")).map(p => p.id))); showAiKeyState(); }
   if (abDialog.open && VOICES) {
     const engine = $("#ab-engine").value;
@@ -2056,9 +2271,11 @@ $("#ls-disconnect").addEventListener("click", async () => {
 /* ---------------------------------------------------------------- start */
 
 (async () => {
+  let connected = "";
   await loadInfo();
   if (MODE === "server") {
     try { await loadMe(); } catch { showSignIn(); return; }
+    connected = await finishOpenRouter();
     history.replaceState(null, "", "/");
   } else {
     // Local mode has no sign-in, but /api/me still says whether audiobooks are on.
@@ -2070,7 +2287,14 @@ $("#ls-disconnect").addEventListener("click", async () => {
   } else {
     show("home");
   }
+  if (MODE !== "server") connected = await finishOpenRouter();
+  chooseTool(null);
+  renderAiBanner();
   refreshJobs();
+  if (connected) {
+    await openAiProviders();
+    showAipNote(connected === "ok" ? "OpenRouter is connected. You're ready to go." : connected, connected !== "ok");
+  }
 })();
 
 $("#restart-app").addEventListener("click", async () => {

@@ -659,6 +659,43 @@ def create_app(data_dir: Path | None = None, settings: Settings | None = None, s
             auth.audit(request, user, "ai.keys", target=",".join(changed)[:200])
         return {"providers": store.public()}
 
+    @app.post("/api/ai/openrouter/connect")
+    async def connect_openrouter(request: Request, user: dict = Depends(writer)) -> dict:
+        """One-click OpenRouter: the browser sent the user to OpenRouter's sign-in (OAuth PKCE) and came back with a
+        one-time code. Exchange it, with the verifier only this browser knows, for a key of the user's own, and keep
+        that key like a pasted one. The key never reaches the browser."""
+        import httpx
+
+        store = key_store(user)
+        body = await request.json()
+        code = str(body.get("code", "")) if isinstance(body, dict) else ""
+        verifier = str(body.get("code_verifier", "")) if isinstance(body, dict) else ""
+        if not re.fullmatch(r"[A-Za-z0-9._~-]{8,512}", code) or not re.fullmatch(r"[A-Za-z0-9._~-]{43,128}", verifier):
+            raise HTTPException(400, "The OpenRouter sign-in did not return a valid code. Please try again.")
+        if settings.server:
+            ok, wait = limiter.allow("aitest", user["id"])
+            if not ok:
+                raise HTTPException(429, f"Please wait {wait} seconds and try again")
+        try:
+            res = httpx.post("https://openrouter.ai/api/v1/auth/keys", timeout=20,
+                             json={"code": code, "code_verifier": verifier, "code_challenge_method": "S256"})
+        except httpx.HTTPError:
+            raise HTTPException(502, "OpenRouter could not be reached. Please try again.") from None
+        key = ""
+        if res.status_code == 200:
+            try:
+                key = str(res.json().get("key", ""))
+            except ValueError:
+                key = ""
+        if not key:
+            raise HTTPException(400, "OpenRouter did not accept the sign-in (it may have expired). Please connect again.")
+        try:
+            store.save({"openrouter": {"key": key}})
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from None
+        auth.audit(request, user, "ai.keys", target="openrouter", via="oauth")
+        return {"providers": store.public()}
+
     @app.delete("/api/ai/providers/{provider_id}/key")
     def delete_ai_key(provider_id: str, request: Request, user: dict = Depends(writer)) -> dict:
         store = key_store(user)

@@ -73,7 +73,7 @@ the visitor address and country that Cloudflare sends. Nobody can reach the site
 On the server:
 
 ```sh
-git clone https://github.com/danielkoryat/pdf2epub.git /opt/pdf2epub
+git clone https://github.com/danielkoryat/retold.git /opt/pdf2epub
 cd /opt/pdf2epub/deploy
 cp settings.env.example settings.env      # base URL, time zone, limits (nothing secret)
 cp secrets.env.example secrets.env        # session secret, Google client, admin e-mails

@@ -4,10 +4,8 @@
 audiobook, with clean EPUB 3 export for Kindle and other e-readers. Built for Hebrew (right-to-left) and English.
 
 **Try it:** <https://pdf2epub.danielkoryat.com> (sign in with Google; the AI tools run on your own free API key).
-It also runs as a local app on your own computer.
-
-> Retold was called **pdf2epub**. The repository, the Python package, the commands (`pdf2epub`, `pdf2epub-web`, ...)
-> and the site's address keep that name, so existing scripts, links and clones keep working.
+It also runs as a local app on your own computer. The command-line tools are `retold` and `retold-web`
+(the older names `pdf2epub` and `pdf2epub-web` still work).
 
 ## What it does
 
@@ -83,8 +81,8 @@ and the online voices send the book's text to the provider you choose; nothing e
 ## Web UI
 
 ```
-uv run pdf2epub-web            # opens http://127.0.0.1:5050
-uv run pdf2epub-web --port 5060 --no-browser
+uv run retold-web            # opens http://127.0.0.1:5050
+uv run retold-web --port 5060 --no-browser
 ```
 
 On Windows, `powershell -ExecutionPolicy Bypass -File scripts\create-desktop-shortcut.ps1` puts a **PDF to EPUB**
@@ -123,18 +121,18 @@ container. [docs/deploy.md](docs/deploy.md) sets it up with Docker behind Caddy 
 ## Command line
 
 ```
-uv run pdf2epub book.pdf                        # writes book.epub next to the PDF
-uv run pdf2epub book.pdf -o out/book.epub --title "Title" --author "Author"
-uv run pdf2epub book.pdf --pages 1-30           # quick trial on part of a book
-uv run pdf2epub book.pdf --ocr-lang fra         # Latin-script scans in a language other than English
-uv run pdf2epub book.pdf --ocr always           # ignore an existing (bad) text layer and OCR everything
+uv run retold book.pdf                        # writes book.epub next to the PDF
+uv run retold book.pdf -o out/book.epub --title "Title" --author "Author"
+uv run retold book.pdf --pages 1-30           # quick trial on part of a book
+uv run retold book.pdf --ocr-lang fra         # Latin-script scans in a language other than English
+uv run retold book.pdf --ocr always           # ignore an existing (bad) text layer and OCR everything
 
-uv run pdf2epub book.epub                       # enrich an EPUB: writes book.enriched.epub
-uv run pdf2epub book.epub --inspect             # only list what the EPUB lacks
-uv run pdf2epub book.epub --cover cover.jpg --lang he --no-upgrade
+uv run retold book.epub                       # enrich an EPUB: writes book.enriched.epub
+uv run retold book.epub --inspect             # only list what the EPUB lacks
+uv run retold book.epub --cover cover.jpg --lang he --no-upgrade
 ```
 
-Run `uv run pdf2epub --help` for all options.
+Run `uv run retold --help` for all options.
 
 ## How it works
 

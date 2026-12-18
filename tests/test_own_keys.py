@@ -92,6 +92,37 @@ def test_keys_are_saved_encrypted_and_never_sent_back(tmp_path: Path):
     assert res.status_code == 200 and site.db.user_keys(user.user["id"]) == []
 
 
+def test_openrouter_one_click_connect_keeps_the_key_on_the_server(tmp_path: Path, monkeypatch):
+    import httpx
+
+    site = _site(tmp_path)
+    user = site.client("reader@example.com")
+    sent = {}
+    OR_KEY = "sk-or-v1-users-own-key-0042"
+
+    def fake_post(url, json=None, timeout=None):
+        sent.update(url=url, body=json)
+        ok = json["code"] == "good-code-123"
+        return httpx.Response(200 if ok else 403, json={"key": OR_KEY} if ok else {"error": "Invalid code"},
+                              request=httpx.Request("POST", url))
+
+    monkeypatch.setattr(httpx, "post", fake_post)
+    verifier = "v" * 64
+    res = user.post("/api/ai/openrouter/connect", json={"code": "good-code-123", "code_verifier": verifier})
+    assert res.status_code == 200 and OR_KEY not in res.text
+    assert sent["url"] == "https://openrouter.ai/api/v1/auth/keys"
+    assert sent["body"] == {"code": "good-code-123", "code_verifier": verifier, "code_challenge_method": "S256"}
+    router = next(p for p in res.json()["providers"] if p["id"] == "openrouter")
+    assert router["has_key"] and router["key_hint"] == "…0042"
+    assert OR_KEY.encode() not in (tmp_path / "pdf2epub.db").read_bytes()
+
+    bad = user.post("/api/ai/openrouter/connect", json={"code": "expired-code-1", "code_verifier": verifier})
+    assert bad.status_code == 400
+    assert user.post("/api/ai/openrouter/connect", json={"code": "x y", "code_verifier": "short"}).status_code == 400
+    guest = TestClient(site.app, base_url=BASE, headers={"Origin": BASE})
+    assert guest.post("/api/ai/openrouter/connect", json={"code": "good-code-123", "code_verifier": verifier}).status_code in (401, 403, 404)
+
+
 def test_guests_and_a_site_without_the_key_secret_get_no_ai_tools(tmp_path: Path):
     site = _site(tmp_path)
     guest = TestClient(site.app, base_url=BASE, headers={"Origin": BASE})
