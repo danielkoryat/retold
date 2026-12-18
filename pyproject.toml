@@ -1,7 +1,7 @@
 [project]
 name = "pdf2epub"
 version = "0.1.0"
-description = "Convert born-digital and scanned PDFs into professional, Kindle-friendly EPUB 3 books"
+description = "Retold: an AI toolkit for books. Fix OCR errors, translate books into Hebrew, make audiobooks, and export clean EPUB 3 from PDFs"
 readme = "README.md"
 license = "AGPL-3.0-or-later"
 license-files = ["LICENSE"]

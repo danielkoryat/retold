@@ -1,11 +1,36 @@
-# pdf2epub
+# Retold
 
-Turn PDF books, born-digital **or scanned**, into clean EPUB 3 e-books that read well on Kindle and other
-e-readers, and **enrich EPUB files you already have**. Built for Hebrew (right-to-left) and English, and works
-for any language Tesseract can read.
+**An AI toolkit for books.** Fix the OCR errors of a scanned book, translate a whole book, and turn it into an
+audiobook, with clean EPUB 3 export for Kindle and other e-readers. Built for Hebrew (right-to-left) and English.
+
+**Try it:** <https://pdf2epub.danielkoryat.com> (sign in with Google; the AI tools run on your own free API key).
+It also runs as a local app on your own computer.
+
+> Retold was called **pdf2epub**. The repository, the Python package, the commands (`pdf2epub`, `pdf2epub-web`, ...)
+> and the site's address keep that name, so existing scripts, links and clones keep working.
+
+## What it does
+
+**AI book tools** (local app, and the site with your own key; [docs/ai-books.md](docs/ai-books.md)):
+
+* **Fix OCR errors** in scanned Hebrew books: misread letters, wrongly split or joined words and stray characters
+  are corrected, and every word change is checked, so the author's text is never rewritten.
+* **Translate a book into Hebrew**: a new Hebrew edition with its chapters, formatting, contents and cover kept,
+  right-to-left and Kindle-ready. Every paragraph is checked; ones that fail are retried or listed for review.
+* **Modernize old Hebrew**: a new edition in contemporary Hebrew that keeps every idea, name, number and footnote.
+* Free cloud providers (Google AI Studio, Cohere, NVIDIA, Mistral, OpenRouter) or a local model (Ollama, local app
+  only), used in order so one provider's limit never stops a book. A book that hits a free-tier limit pauses and
+  continues where it stopped.
+
+**Audiobooks** ([docs/audiobooks.md](docs/audiobooks.md)): any finished book read aloud into an M4B with chapter marks
+and the cover, in Hebrew or English. Gemini's voices (with your own key), open-source voices (BlueTTS, and
+Chatterbox on a local GPU) or Microsoft's online voices.
+
+**PDF to EPUB and EPUB repair**: born-digital **or scanned** PDFs become clean EPUB 3 books, and EPUBs you already
+have are enriched.
 
 * **Scanned pages are detected automatically** and OCR'd (Tesseract, in parallel on all CPU cores), including
-  scans that carry a poor OCR layer from a phone scanner app.
+  scans that carry a poor OCR layer from a phone scanner app. Works for any language Tesseract can read.
 * **Real book structure**: chapters and parts with a nested table of contents, chapter breaks marked only by a
   numeral, front matter, pop-up footnotes, pictures and tables, cover from page 1; page numbers, running
   headers and watermarks removed; paragraphs split across pages joined again.
@@ -14,26 +39,29 @@ for any language Tesseract can read.
 * **Accurate chapters**: the PDF's bookmarks or the book's printed contents page are used when present, chapter
   labels ("פרק ג", "Chapter 3") are recognised and renumbered when OCR garbles them, and you can merge or split
   chapters by hand in the review step.
-* **OCR clean-up**: typical letter confusions (Hebrew ד/ר, ה/ח, ב/כ) fixed with a word-frequency check.
+* **OCR clean-up** without AI: typical letter confusions (Hebrew ד/ר, ה/ח, ב/כ) fixed with a word-frequency check.
 * **EPUB enrichment**: language and right-to-left fixes, a contents page, navigation landmarks, accessibility
   metadata, the cover, title and authors, and an EPUB 2 to EPUB 3 upgrade, without touching the book's own text
   and styling.
-* **Audiobooks**: any finished book can be read aloud into an M4B with chapter marks and the cover, in Hebrew
-  or English, with free open-source voices (BlueTTS, Chatterbox) or Microsoft's online voices. The public site
-  makes them on its own server; the local app makes them on your computer, with its GPU for Chatterbox
-  ([docs/audiobooks.md](docs/audiobooks.md)).
-* **Translate books into Hebrew, fix OCR errors and modernize old Hebrew with AI** (local app, and on the site with your own free key): free cloud providers (Cohere,
-  Google AI Studio, NVIDIA, Mistral, OpenRouter) or a local model, used in order so one provider's limit never stops a
-  book; every paragraph is checked, and a stopped job continues where it was ([docs/ai-books.md](docs/ai-books.md)).
-* **Local web UI** with a library of everything you converted (kept in a local SQLite database). There is also
-  a CLI.
-* **Book library on Google Drive, synced with a Kindle**: the local app's Library tab shows every EPUB in a Drive
-  folder with its cover and reading progress, and keeps it in step with KOReader on a jailbroken Kindle over SSH;
-  deleting a book in the app, in Drive or on the Kindle deletes it everywhere
-  ([docs/kindle-library.md](docs/kindle-library.md)).
 * Output validated with W3C **EPUBCheck**.
 
-Everything runs locally; nothing is uploaded anywhere.
+**Web UI and CLI**: a web UI with a library of everything you made (SQLite), and a CLI for conversion and EPUB
+enrichment. The same app runs as a multi-user public site (`PDF2EPUB_MODE=server`).
+
+## Status
+
+| | |
+|---|---|
+| **Live** (public site and local app) | PDF to EPUB, EPUB enrichment, AI OCR correction (Hebrew), translation into Hebrew, Hebrew modernization, audiobooks |
+| **Local app only** | Local AI models (Ollama), Chatterbox voices on the GPU, the CLI |
+| **Experimental** | Book library on Google Drive synced with a jailbroken Kindle running KOReader ([docs/kindle-library.md](docs/kindle-library.md); the Kindle's sync-on-wake plugin is not yet tested); Book Listen, the audiobook player app in `mobile/` (Android test builds, not in an app store; iOS not built yet); voice experiments in `voice-lab/` |
+| **Not supported yet** | Translating into languages other than Hebrew; AI OCR correction for other languages; old Hebrew PDFs that store text in visual (reversed) order; carrying over bold and italic from PDFs |
+
+On the public site, the voices made on the site's own server may be limited to admins (`PDF2EPUB_AUDIOBOOKS`);
+Gemini's voices work for everyone signed in, with their own key.
+
+**Privacy**: conversion and the open-source voices run on your computer (local app) or the site's server. The AI tools
+and the online voices send the book's text to the provider you choose; nothing else is sent anywhere.
 
 ## Setup
 
