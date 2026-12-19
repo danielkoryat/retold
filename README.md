@@ -3,7 +3,7 @@
 **An AI toolkit for books.** Fix the OCR errors of a scanned book, translate a whole book, and turn it into an
 audiobook, with clean EPUB 3 export for Kindle and other e-readers. Built for Hebrew (right-to-left) and English.
 
-**Try it:** <https://pdf2epub.danielkoryat.com> (sign in with Google; the AI tools run on your own free API key).
+**Try it:** <https://retold.danielkoryat.com> (sign in with Google; the AI tools run on your own free API key).
 It also runs as a local app on your own computer. The command-line tools are `retold` and `retold-web`
 (the older names `pdf2epub` and `pdf2epub-web` still work).
 

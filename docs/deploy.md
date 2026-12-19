@@ -54,13 +54,13 @@ cores a 300-page scanned book takes roughly 35 to 45 minutes; born-digital PDFs 
    - **Publish** the app (status "In production"). While it is in "Testing", only the test users you list can sign in.
 3. **APIs & Services → Credentials → Create credentials → OAuth client ID**:
    - Application type **Web application**.
-   - Authorized JavaScript origins: `https://pdf2epub.danielkoryat.com`
-   - Authorized redirect URIs: `https://pdf2epub.danielkoryat.com/auth/callback`
+   - Authorized JavaScript origins: `https://retold.danielkoryat.com`
+   - Authorized redirect URIs: `https://retold.danielkoryat.com/auth/callback`
 4. Copy the client ID and client secret into `deploy/secrets.env` (step 3).
 
 ## 2. DNS and Cloudflare
 
-1. In Cloudflare, add an `A` record `pdf2epub` → the server's public IP address, **Proxied** (orange cloud).
+1. In Cloudflare, add an `A` record `retold` (and the old `pdf2epub`, which redirects to it) → the server's public IP address, **Proxied** (orange cloud).
 2. **SSL/TLS → Overview**: encryption mode **Full (strict)**. Caddy gets a real certificate for the origin.
 3. Optional but useful: **Security → WAF → Rate limiting rules** for `/auth/` and `/api/jobs` as a first line in
    front of the app's own limits, and **Bot Fight Mode**.
