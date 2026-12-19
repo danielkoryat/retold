@@ -93,6 +93,7 @@ async function startGuest(token = "") {
   track("guest_started");
   await loadMe();
   show("home");
+  renderAiBanner();
   refreshJobs();
 }
 
